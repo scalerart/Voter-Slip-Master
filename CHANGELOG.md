@@ -1,3 +1,8 @@
+# VoterSlip Pro v5.6.1
+
+- Fixed missing `get_candidates` RPC handler that prevented the app from completing startup and showed an Electron IPC unknown-method error.
+- Added regression tests for populated and empty candidate lists.
+
 ## v5.6.0 — Smart crop and simplified native PDF workflow
 
 - Removed the HTML Slip Template subsystem and routed single/batch export through the native PDF generator.

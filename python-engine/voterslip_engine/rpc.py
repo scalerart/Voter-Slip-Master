@@ -354,6 +354,16 @@ def handle_request(method: str, params: dict):
             auto_trim_crop=bool(params.get("auto_trim_crop", True)),
         )
 
+    if method == "get_candidates":
+        # Return candidate profiles in stable, newest-first order for the UI.
+        # The renderer calls this during startup; omitting this RPC caused
+        # Electron to report "Unknown method: get_candidates" on Import PDF.
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM candidates ORDER BY id DESC"
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     if method == "save_candidate":
         with get_conn() as conn:
             values = (
