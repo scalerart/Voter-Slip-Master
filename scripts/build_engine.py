@@ -6,6 +6,16 @@ from PyInstaller.__main__ import run
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "python-engine"
+FONT_DIR = ENGINE / "voterslip_engine" / "fonts"
+REQUIRED_BENGALI_FONTS = (
+    "HindSiliguri-Regular.ttf", "NotoSansBengali-Regular.ttf",
+    "NotoSansBengali-Bold.ttf", "NotoSerifBengali-Regular.ttf",
+    "BalooDa2.ttf", "TiroBangla-Regular.ttf", "Kalpurush.ttf",
+)
+missing_fonts = [name for name in REQUIRED_BENGALI_FONTS if not (FONT_DIR / name).is_file()]
+if missing_fonts:
+    raise SystemExit("Missing Bengali fonts: " + ", ".join(missing_fonts) +
+                     r". Run scripts\download-fonts.ps1 before building.")
 OUT = ROOT / "resources" / "engine"
 WORK = ROOT / "build" / "pyinstaller"
 SPEC = ROOT / "build" / "spec"

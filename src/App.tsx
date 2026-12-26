@@ -23,10 +23,23 @@ declare global {
 
 const DEFAULT_TEMPLATE_LAYOUT = {
   voter: { x: 0, y: 64, w: 68, h: 32 },
-  center: { x: 1, y: 49, w: 66, h: 7 },
+  center: { x: 1, y: 47, w: 66, h: 9 },
   area: { x: 1, y: 57, w: 42, h: 6 },
   ward: { x: 43, y: 57, w: 24, h: 6 },
   date: { x: 1, y: 43, w: 66, h: 5 }
+};
+const mergeTemplateLayout = (saved: any) => {
+  const merged = Object.fromEntries(
+    Object.entries(DEFAULT_TEMPLATE_LAYOUT).map(([key, fallback]) => [
+      key, { ...fallback, ...(saved?.[key] || {}) }
+    ])
+  ) as typeof DEFAULT_TEMPLATE_LAYOUT;
+  if (merged.center.h < 9) {
+    const delta = 9 - merged.center.h;
+    merged.center.y = Math.max(0, merged.center.y - delta);
+    merged.center.h = 9;
+  }
+  return merged;
 };
 type TemplateLayer = keyof typeof DEFAULT_TEMPLATE_LAYOUT;
 
@@ -107,11 +120,11 @@ export default function App() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [cropSamples, setCropSamples] = useState<any[]>([]);
   const [storageRoot, setStorageRoot] = useState('');
-  const [qualityDpi, setQualityDpi] = useState(200);
+  const [qualityDpi, setQualityDpi] = useState(100);
   const [pdfFontName, setPdfFontName] = useState('NotoSansBengali-Regular.ttf');
   const [pdfFontPath, setPdfFontPath] = useState('');
-  const [pdfFontPreset, setPdfFontPreset] = useState<'regular' | 'bold'>('regular');
-  const [uiFontPreset, setUiFontPreset] = useState<'noto' | 'system'>(() => localStorage.getItem('voterslip-font') === 'system' ? 'system' : 'noto');
+  const [pdfFontPreset, setPdfFontPreset] = useState<'hind' | 'noto_sans' | 'noto_serif' | 'baloo' | 'tiro' | 'kalpurush'>('noto_sans');
+  const [uiFontPreset, setUiFontPreset] = useState<'noto' | 'system' | 'hind' | 'serif' | 'baloo' | 'tiro' | 'kalpurush'>(() => (localStorage.getItem('voterslip-font') as any) || 'noto');
   const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => (localStorage.getItem('voterslip-theme') === 'dark' ? 'dark' : 'light'));
   const settingsLoaded = useRef(false);
   const [filterDistrict, setFilterDistrict] = useState('');
@@ -215,9 +228,9 @@ export default function App() {
       setStorageRoot(settings?.storage_root || '');
       setPdfFontName(settings?.font_family || 'NotoSansBengali-Regular.ttf');
       setPdfFontPath(settings?.pdf_font_path || '');
-      setPdfFontPreset((settings?.font_family || '').includes('Bold') ? 'bold' : 'regular');
+      setPdfFontPreset(({ 'HindSiliguri-Regular.ttf':'hind', 'NotoSansBengali-Regular.ttf':'noto_sans', 'NotoSerifBengali-Regular.ttf':'noto_serif', 'BalooDa2.ttf':'baloo', 'TiroBangla-Regular.ttf':'tiro', 'Kalpurush.ttf':'kalpurush' } as any)[settings?.font_family || ''] || 'noto_sans');
       if (!settingsLoaded.current) {
-        setQualityDpi(settings?.quality_dpi || 150);
+        setQualityDpi(settings?.quality_dpi || 100);
         setPageSize(settings?.default_page_size || 'A4');
         setPerPage(settings?.default_per_page || 4);
         setOrientation(settings?.default_orientation || 'auto');
@@ -470,7 +483,7 @@ export default function App() {
     localStorage.setItem('voterslip-theme', themeMode);
   }, [themeMode, uiFontPreset]);
 
-  const handleBuiltinFont = async (fontKey: 'regular' | 'bold') => {
+  const handleBuiltinFont = async (fontKey: 'hind' | 'noto_sans' | 'noto_serif' | 'baloo' | 'tiro' | 'kalpurush') => {
     try {
       const saved = await window.api.rpc('select_builtin_pdf_font', { font_key: fontKey });
       setPdfFontPath(saved.font_path);
@@ -542,11 +555,7 @@ export default function App() {
     setTemplatePath(c.template_path || '');
     try {
       const saved = JSON.parse(c.template_layout || '{}');
-      setTemplateLayout(Object.fromEntries(
-        Object.entries(DEFAULT_TEMPLATE_LAYOUT).map(([key, fallback]) => [
-          key, { ...fallback, ...(saved[key] || {}) }
-        ])
-      ) as typeof DEFAULT_TEMPLATE_LAYOUT);
+      setTemplateLayout(mergeTemplateLayout(saved));
     } catch {
       setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT);
     }
@@ -602,11 +611,7 @@ export default function App() {
   const selectedTemplateLayout = useMemo(() => {
     try {
       const saved = JSON.parse(selectedCandObj?.template_layout || '{}');
-      return Object.fromEntries(
-        Object.entries(DEFAULT_TEMPLATE_LAYOUT).map(([key, fallback]) => [
-          key, { ...fallback, ...(saved[key] || {}) }
-        ])
-      ) as typeof DEFAULT_TEMPLATE_LAYOUT;
+      return mergeTemplateLayout(saved);
     } catch {
       return DEFAULT_TEMPLATE_LAYOUT;
     }
@@ -1297,14 +1302,14 @@ export default function App() {
                 <div className="text-sm font-semibold text-emerald-300">{tr('PDF ফন্ট', 'PDF Font')}</div>
                 <div className="text-sm text-slate-200">{pdfFontName} · TTF / OTF</div>
                 <label className="mt-2 flex max-w-sm flex-col gap-1.5 text-xs text-slate-300">{tr('PDF-এর বিল্ট-ইন বাংলা ফন্ট','Built-in Bengali PDF font')}
-                  <select value={pdfFontPreset} onChange={e=>handleBuiltinFont(e.target.value as 'regular'|'bold')} className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm"><option value="regular">Noto Sans Bengali — Regular</option><option value="bold">Noto Sans Bengali — Bold</option></select>
+                  <select value={pdfFontPreset} onChange={e=>handleBuiltinFont(e.target.value as any)} className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm"><option value="hind">Hind Siliguri</option><option value="noto_sans">Noto Sans Bengali</option><option value="noto_serif">Noto Serif Bengali</option><option value="baloo">Baloo Da 2</option><option value="tiro">Tiro Bangla</option><option value="kalpurush">Kalpurush</option></select>
                 </label>
                 <div className="text-xs text-slate-400">{tr('বাংলা যুক্তাক্ষরসহ সঠিক ফলাফলের জন্য বাংলা Glyph ও OpenType shaping সমর্থিত ফন্ট বেছে নিন। নির্বাচিত ফন্ট PDF তৈরির সময় Embed/Render হবে।', 'Choose a font with Bengali glyph coverage and OpenType shaping for correct conjuncts. The selected font is used when generating PDFs.')}</div>
                 <button onClick={handleSelectPdfFont} className="rounded-lg bg-emerald-700 hover:bg-emerald-600 px-3 py-2 text-xs font-semibold text-white">{tr('TTF / OTF ফন্ট নির্বাচন', 'Choose TTF / OTF font')}</button>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4 flex items-center justify-between gap-3">
                 <div><div className="text-sm font-semibold text-slate-100">{tr('UI ফন্ট', 'UI font')}</div><div className="text-xs text-slate-400">{tr('অ্যাপের বাংলা লেখার ফন্ট বেছে নিন','Choose the Bengali typeface used in the app')}</div></div>
-                <select value={uiFontPreset} onChange={e=>setUiFontPreset(e.target.value as 'noto'|'system')} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"><option value="noto">Noto Sans Bengali</option><option value="system">System Bengali</option></select>
+                <select value={uiFontPreset} onChange={e=>setUiFontPreset(e.target.value as any)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"><option value="hind">Hind Siliguri</option><option value="noto">Noto Sans Bengali</option><option value="serif">Noto Serif Bengali</option><option value="baloo">Baloo Da 2</option><option value="tiro">Tiro Bangla</option><option value="kalpurush">Kalpurush</option><option value="system">System Bengali</option></select>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4 flex items-center justify-between gap-3">
                 <div><div className="text-sm font-semibold text-slate-100">{tr('অ্যাপের থিম', 'App appearance')}</div><div className="text-xs text-slate-400">{tr('Light অথবা Dark Mode নির্বাচন করুন', 'Choose Light or Dark Mode')}</div></div>
@@ -1315,7 +1320,7 @@ export default function App() {
                   <select value={qualityDpi} onChange={e => setQualityDpi(Number(e.target.value))} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm">
                     {[75, 100, 150, 200, 300].map(dpi => (
                       <option key={dpi} value={dpi}>
-                        {dpi} DPI{dpi === 100 ? ' · দ্রুত' : dpi === 150 ? ' · প্রস্তাবিত' : dpi === 300 ? ' · সর্বোচ্চ বিস্তারিত' : dpi === 75 ? ' · দ্রুততম' : ''}
+                        {dpi} DPI{dpi === 75 ? ' · দ্রুততম' : dpi === 100 ? ' · দ্রুত / ডিফল্ট' : dpi === 150 ? ' · প্রিন্টের জন্য প্রস্তাবিত' : dpi === 300 ? ' · সর্বোচ্চ বিস্তারিত' : ''}
                       </option>
                     ))}
                   </select>
@@ -1342,7 +1347,7 @@ export default function App() {
                   </select>
                 </label>
               </div>
-              <p className="text-xs text-slate-400">{tr('দ্রুত ব্যবহারের জন্য ২০০ DPI ডিফল্ট। সর্বোচ্চ মানের জন্য ৩০০ DPI বেছে নিন; এতে PDF তৈরি বেশি সময় ও মেমোরি নিতে পারে।', '200 DPI is the speed-balanced default. Choose 300 DPI for maximum detail; it can take longer and use more memory.')}</p>
+              <p className="text-xs text-slate-400">{tr('দ্রুত কাজের জন্য ১০০ DPI ডিফল্ট। পরিষ্কার প্রিন্টের জন্য ১৫০ DPI বেছে নিন; ২০০–৩০০ DPI-তে সময় ও মেমোরি বেশি লাগবে।', '100 DPI is the fast default. Choose 150 DPI for clearer printing; 200–300 DPI uses more time and memory.')}</p>
               <button onClick={handleSaveSettings} className="rounded-xl bg-emerald-700 hover:bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white">{tr('সেটিংস সংরক্ষণ', 'Save settings')}</button>
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">

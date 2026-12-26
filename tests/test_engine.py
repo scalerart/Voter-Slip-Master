@@ -191,6 +191,26 @@ class EngineValidationTests(unittest.TestCase):
         self.assertLess(huge.a, normal.a)
         self.assertLessEqual((10000 * huge.a) ** 2, 16_000_000)
 
+    def test_default_polling_center_box_has_extra_height_for_long_wrapped_text(self):
+        from voterslip_engine.generate import DEFAULT_TEMPLATE_LAYOUT
+        center = DEFAULT_TEMPLATE_LAYOUT["center"]
+        area = DEFAULT_TEMPLATE_LAYOUT["area"]
+        self.assertGreaterEqual(center["h"], 9)
+        self.assertLessEqual(center["y"] + center["h"], area["y"])
+
+    def test_default_polling_center_box_has_extra_height_for_long_wrapped_text(self):
+        from voterslip_engine.generate import DEFAULT_TEMPLATE_LAYOUT
+        center = DEFAULT_TEMPLATE_LAYOUT["center"]
+        area = DEFAULT_TEMPLATE_LAYOUT["area"]
+        self.assertGreaterEqual(center["h"], 9)
+        self.assertLessEqual(center["y"] + center["h"], area["y"])
+
+    def test_legacy_polling_center_box_is_expanded_without_moving_its_bottom_edge(self):
+        from voterslip_engine.generate import _normalize_template_layout
+        normalized = _normalize_template_layout({"center": {"x": 1, "y": 49, "w": 66, "h": 7}})
+        self.assertEqual(normalized["center"]["h"], 9)
+        self.assertEqual(normalized["center"]["y"], 47)
+
     def test_template_layout_clamps_boxes_inside_slip(self):
         layout = _normalize_template_layout({
             "voter": {"x": 95, "y": -10, "w": 20, "h": 30},
@@ -496,7 +516,7 @@ class EngineValidationTests(unittest.TestCase):
                 db.init_db()
                 with patch.object(rpc, "get_conn", db.get_conn):
                     defaults = rpc.handle_request("get_settings", {})
-                    self.assertEqual(defaults["quality_dpi"], 150)
+                    self.assertEqual(defaults["quality_dpi"], 100)
                     self.assertIn(defaults["default_print_mode"], ("normal", "cut_stack"))
                     rpc.handle_request("save_pdf_settings", {
                         "quality_dpi": 200, "default_page_size": "LEGAL",

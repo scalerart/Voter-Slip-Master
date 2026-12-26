@@ -21,7 +21,7 @@ PAGE_SIZES = {"A4": A4, "LEGAL": legal, "LETTER": letter}
 MAX_RENDER_PIXELS = 16_000_000
 DEFAULT_TEMPLATE_LAYOUT = {
     "voter": {"x": 0, "y": 64, "w": 68, "h": 32},
-    "center": {"x": 1, "y": 49, "w": 66, "h": 7},
+    "center": {"x": 1, "y": 47, "w": 66, "h": 9},
     "area": {"x": 1, "y": 57, "w": 42, "h": 6},
     "ward": {"x": 43, "y": 57, "w": 24, "h": 6},
     "date": {"x": 1, "y": 43, "w": 66, "h": 5},
@@ -69,6 +69,13 @@ def _normalize_template_layout(value):
         box["x"] = max(0.0, min(100.0 - box["w"], box["x"]))
         box["y"] = max(0.0, min(100.0 - box["h"], box["y"]))
         result[key] = box
+    # Legacy candidate layouts used a 7% polling-center box. Expand it upward
+    # while keeping its lower edge stable so long school/center names do not clip.
+    center = result["center"]
+    if center["h"] < 9.0:
+        delta = 9.0 - center["h"]
+        center["y"] = max(0.0, center["y"] - delta)
+        center["h"] = 9.0
     return result
 
 def _load_bangla_font():
@@ -154,7 +161,7 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
 
 def _draw_bengali_image(c, x: float, y: float, width: float, height: float,
                         text: str, font_size: float, align: str = "left",
-                        wrap: bool = False):
+                        wrap: bool = False, font_path: str | None = None):
     """Draw cached MuPDF/HarfBuzz-shaped Bengali text in a PDF box."""
     if not text or width <= 0 or height <= 0:
         return
@@ -162,7 +169,7 @@ def _draw_bengali_image(c, x: float, y: float, width: float, height: float,
     px_width = max(1, int(max(width, 1) * scale))
     px_height = max(1, int(max(height, 1) * scale))
     reader = _bengali_image_reader(str(text), float(font_size), px_width,
-                                   px_height, align, bool(wrap), _load_bangla_font_path())
+                                   px_height, align, bool(wrap), font_path or _load_bangla_font_path())
     if reader is not None:
         c.saveState()
         try:
@@ -176,16 +183,16 @@ def _draw_bengali_image(c, x: float, y: float, width: float, height: float,
 
 def _draw_fitted_text(c, x: float, y: float, width: float, height: float,
                       text: str, max_font: float = 18.0, align: str = "left",
-                      wrap: bool = True):
+                      wrap: bool = True, font_path: str | None = None):
     if width <= 0 or height <= 0:
         return
     font_size = max(3.0, min(float(max_font), height * 0.68))
-    _draw_bengali_image(c, x, y, width, height, text, font_size, align, wrap=wrap)
+    _draw_bengali_image(c, x, y, width, height, text, font_size, align, wrap=wrap, font_path=font_path)
 
-def _draw_text(c, x: float, y: float, text: str):
+def _draw_text(c, x: float, y: float, text: str, font_path: str | None = None):
     size = float(getattr(c, "_fontSize", 10.0) or 10.0)
     _draw_bengali_image(c, x, y - size * 0.12, max(size * 28, 40), max(size * 1.5, 12),
-                        text, size, "left", wrap=False)
+                        text, size, "left", wrap=False, font_path=font_path)
 
 
 def _draw_hidden_unicode_text(c, x: float, y: float, font_name: str, values):
@@ -301,6 +308,10 @@ def generate_slips_pdf(
             preferred_aspect=template_aspect
         )
         font_name = _load_bangla_font()
+        # Resolve the selected PDF font once per export. Previously every text box
+        # opened SQLite to read this setting, causing thousands of DB connections
+        # during large exports.
+        selected_font_path = _load_bangla_font_path()
 
         photo_path = str(cand["photo_path"] or "").strip()
         symbol_path = str(cand["symbol_path"] or "").strip()
@@ -408,7 +419,7 @@ def generate_slips_pdf(
                         combined = f"{label} {str(value or '')}".strip()
                         _draw_fitted_text(
                             c, text_x, text_y, text_w, text_h,
-                            combined, max_font=18.0, align="left", wrap=True
+                            combined, max_font=18.0, align="left", wrap=True, font_path=selected_font_path
                         )
                     _draw_hidden_unicode_text(c, x + 2, y + 2, font_name, (
                         voter_serial, cand["name"], cand["position"], cand["symbol_name"],
@@ -443,12 +454,12 @@ def generate_slips_pdf(
                 c.setFillColorRGB(0.05, 0.05, 0.05)
                 c.setFont(font_name, max(6, min(11, h * 0.06)))
                 if cand["slogan_top"]:
-                    _draw_text(c, tx, header_y + header_h * 0.76, cand["slogan_top"])
+                    _draw_text(c, tx, header_y + header_h * 0.76, cand["slogan_top"], selected_font_path)
                 c.setFont(font_name, max(7, min(14, h * 0.085)))
-                _draw_text(c, tx, header_y + header_h * 0.44, cand["name"])
+                _draw_text(c, tx, header_y + header_h * 0.44, cand["name"], selected_font_path)
                 c.setFont(font_name, max(6, min(10, h * 0.055)))
                 sub = f"{cand['position']}  |  {cand['symbol_name']}".strip(" |")
-                _draw_text(c, tx, header_y + header_h * 0.16, sub)
+                _draw_text(c, tx, header_y + header_h * 0.16, sub, selected_font_path)
     
                 strip_h = max(36.0, min(h * 0.25, 72.0))
                 strip_y = header_y - strip_h
@@ -469,7 +480,7 @@ def generate_slips_pdf(
                         strip_y + strip_h - (line_no + 1) * metadata_line_h,
                         w - left_col_w - 8, metadata_line_h,
                         value, max_font=metadata_font, align="left",
-                        wrap=(line_no == 0),
+                        wrap=(line_no == 0), font_path=selected_font_path,
                     )
     
                 crop_x = x + left_col_w + 3

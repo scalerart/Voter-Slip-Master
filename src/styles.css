@@ -33,3 +33,13 @@ input,select,textarea,button{font:inherit}button{cursor:pointer;transition:backg
 @media(max-width:900px){.app-sidebar{width:224px;min-width:224px;padding:18px 12px!important}.page-content{padding-left:20px!important;padding-right:20px!important}}
 @media(max-width:680px){.app-sidebar{width:68px;min-width:68px;padding:14px 8px!important}.brand-lockup{justify-content:center;padding:0!important}.brand-lockup>div{display:none}.brand-lockup img{width:38px;height:38px}.nav-section-label,.sidebar-metrics,.security-note{display:none!important}.app-sidebar nav button{justify-content:center!important;padding:0!important;font-size:0!important;gap:0!important}.app-sidebar nav button svg{width:19px;height:19px}.app-topbar{height:60px;min-height:60px;padding-left:14px!important;padding-right:14px!important}.topbar-eyebrow{display:none}.topbar-title{font-size:14px}.topbar-control{width:34px;padding:0;font-size:0!important}.page-content{padding:18px 14px 28px!important}.topbar-actions{gap:5px!important}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+@font-face{font-family:'Hind Siliguri';src:url('/fonts/HindSiliguri-Regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:'Noto Serif Bengali';src:url('/fonts/NotoSerifBengali-Regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:'Baloo Da 2';src:url('/fonts/BalooDa2.ttf') format('truetype');font-weight:400 800;font-display:swap}
+@font-face{font-family:'Tiro Bangla';src:url('/fonts/TiroBangla-Regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:'Kalpurush';src:url('/fonts/Kalpurush.ttf') format('truetype');font-weight:400;font-display:swap}
+:root[data-font="hind"] body{font-family:Inter,'Hind Siliguri','Nirmala UI',sans-serif}
+:root[data-font="serif"] body{font-family:Inter,'Noto Serif Bengali','Nirmala UI',serif}
+:root[data-font="baloo"] body{font-family:Inter,'Baloo Da 2','Nirmala UI',sans-serif}
+:root[data-font="tiro"] body{font-family:Inter,'Tiro Bangla','Nirmala UI',serif}
+:root[data-font="kalpurush"] body{font-family:Inter,'Kalpurush','Nirmala UI',serif}

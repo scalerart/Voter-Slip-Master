@@ -24,7 +24,7 @@ def handle_request(method: str, params: dict):
             "storage_root": get_setting("storage_root", os.path.join(APP_DIR, "data")),
             "font_family": os.path.basename(get_setting("pdf_font_path", "") or "NotoSansBengali-Regular.ttf"),
             "pdf_font_path": get_setting("pdf_font_path", ""),
-            "quality_dpi": int(get_setting("quality_dpi", "150")),
+            "quality_dpi": int(get_setting("quality_dpi", "100")),
             "default_page_size": get_setting("default_page_size", "A4"),
             "default_orientation": get_setting("default_orientation", "auto"),
             "default_per_page": int(get_setting("default_per_page", "4")),
@@ -33,23 +33,29 @@ def handle_request(method: str, params: dict):
 
 
     if method == "select_builtin_pdf_font":
-        font_key = str(params.get("font_key", "regular"))
         font_files = {
-            "regular": "NotoSansBengali-Regular.ttf",
+            "hind": "HindSiliguri-Regular.ttf",
+            "noto_sans": "NotoSansBengali-Regular.ttf",
             "bold": "NotoSansBengali-Bold.ttf",
+            "noto_serif": "NotoSerifBengali-Regular.ttf",
+            "baloo": "BalooDa2.ttf",
+            "tiro": "TiroBangla-Regular.ttf",
+            "kalpurush": "Kalpurush.ttf",
         }
+        font_key = str(params.get("font_key", "noto_sans"))
         if font_key not in font_files:
             raise ValueError("সমর্থিত বাংলা ফন্ট নির্বাচন করুন")
-        bundled_font = Path(__file__).resolve().parent / "fonts" / font_files[font_key]
+        filename = font_files[font_key]
+        bundled_font = Path(__file__).resolve().parent / "fonts" / filename
         if not bundled_font.is_file():
-            raise FileNotFoundError("নির্বাচিত বিল্ট-ইন ফন্ট পাওয়া যায়নি")
+            raise FileNotFoundError(f"{filename} ফন্টটি পাওয়া যায়নি। Setup চালিয়ে Font Pack ইনস্টল করুন।")
         font_dir = Path(APP_DIR) / "fonts"
         font_dir.mkdir(parents=True, exist_ok=True)
-        target_font = font_dir / font_files[font_key]
+        target_font = font_dir / filename
         if not target_font.exists() or target_font.stat().st_size != bundled_font.stat().st_size:
             shutil.copy2(bundled_font, target_font)
         set_setting("pdf_font_path", str(target_font))
-        return {"font_path": str(target_font), "font_name": font_files[font_key], "saved": True}
+        return {"font_path": str(target_font), "font_name": filename, "saved": True}
 
     if method == "set_pdf_font":
         source = Path(str(params.get("font_path", "")).strip()).expanduser().resolve()
@@ -67,7 +73,7 @@ def handle_request(method: str, params: dict):
         return {"font_path": str(target), "font_name": source.name, "saved": True}
 
     if method == "save_pdf_settings":
-        quality_dpi = int(params.get("quality_dpi", 150))
+        quality_dpi = int(params.get("quality_dpi", 100))
         page_size = str(params.get("default_page_size", "A4")).upper()
         orientation = str(params.get("default_orientation", "auto")).lower()
         per_page = int(params.get("default_per_page", 4))
@@ -422,7 +428,7 @@ def handle_request(method: str, params: dict):
             margin_mm=float(params.get("margin_mm", 5.0)),
             gap_mm=float(params.get("gap_mm", 2.0)),
             orientation=params.get("orientation", "auto"),
-            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "150"))),
+            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "100"))),
             print_mode=params.get("print_mode", get_setting("default_print_mode", "normal")),
         )
 
@@ -439,7 +445,7 @@ def handle_request(method: str, params: dict):
             margin_mm=float(params.get("margin_mm", 5.0)),
             gap_mm=float(params.get("gap_mm", 2.0)),
             orientation=params.get("orientation", "auto"),
-            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "150"))),
+            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "100"))),
             print_mode=params.get("print_mode", get_setting("default_print_mode", "normal")),
         )
 

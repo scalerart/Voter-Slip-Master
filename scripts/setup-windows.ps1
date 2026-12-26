@@ -4,6 +4,7 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw 'Python 3.1
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw 'Node.js 20 LTS+ (with npm) is required.' }
 python -c "import sys; raise SystemExit(0 if sys.version_info >= (3,11) else 1)"
 if ($LASTEXITCODE -ne 0) { throw 'Python 3.11 or newer is required.' }
+& (Join-Path $PSScriptRoot 'download-fonts.ps1')
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r python-engine\requirements-build.txt
