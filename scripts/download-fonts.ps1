@@ -1,28 +1,76 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $Root = Split-Path $PSScriptRoot -Parent
 $EngineFonts = Join-Path $Root 'python-engine\voterslip_engine\fonts'
 $PublicFonts = Join-Path $Root 'public\fonts'
 New-Item -ItemType Directory -Force -Path $EngineFonts, $PublicFonts | Out-Null
+
+# Use stable upstream raw-file URLs. A fallback is provided for Kalpurush because
+# the original project's GitHub tree has changed over time.
 $Fonts = @(
-  @{ Name='HindSiliguri-Regular.ttf'; Url='https://raw.githubusercontent.com/google/fonts/main/ofl/hindsiliguri/HindSiliguri-Regular.ttf' },
-  @{ Name='BalooDa2.ttf'; Url='https://raw.githubusercontent.com/google/fonts/main/ofl/balooda2/BalooDa2%5Bwght%5D.ttf' },
-  @{ Name='TiroBangla-Regular.ttf'; Url='https://raw.githubusercontent.com/google/fonts/main/ofl/tirobangla/TiroBangla-Regular.ttf' },
-  @{ Name='Kalpurush.ttf'; Url='https://archive.org/download/kalpurush/kalpurush.ttf' }
+  @{
+    Name='HindSiliguri-Regular.ttf'
+    Urls=@('https://raw.githubusercontent.com/google/fonts/main/ofl/hindsiliguri/HindSiliguri-Regular.ttf')
+  },
+  @{
+    Name='BalooDa2.ttf'
+    Urls=@('https://raw.githubusercontent.com/google/fonts/main/ofl/balooda2/BalooDa2%5Bwght%5D.ttf')
+  },
+  @{
+    Name='TiroBangla-Regular.ttf'
+    Urls=@('https://raw.githubusercontent.com/google/fonts/main/ofl/tirobangla/TiroBangla-Regular.ttf')
+  },
+  @{
+    Name='Kalpurush.ttf'
+    Urls=@(
+      'https://raw.githubusercontent.com/potasiyam/Kalpurush/master/release/Kalpurush.ttf',
+      'https://raw.githubusercontent.com/hmoazzem/bangla-fonts/master/kalpurush.ttf'
+    )
+  }
 )
+
+function Test-TrueTypeFont([string]$Path) {
+  if (!(Test-Path -LiteralPath $Path)) { return $false }
+  $info = Get-Item -LiteralPath $Path
+  if ($info.Length -lt 4096 -or $info.Length -gt 30000000) { return $false }
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    $header = New-Object byte[] 4
+    [void]$stream.Read($header, 0, 4)
+    $magic = [System.BitConverter]::ToString($header)
+    return ($magic -eq '00-01-00-00' -or $magic -eq '4F-54-54-4F' -or $magic -eq '74-72-75-65')
+  } finally { $stream.Dispose() }
+}
+
 foreach ($Font in $Fonts) {
   $Destination = Join-Path $EngineFonts $Font.Name
-  if (-not (Test-Path $Destination)) {
-    Write-Host "Downloading $($Font.Name)..." -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $Font.Url -OutFile $Destination -UseBasicParsing
+  if (!(Test-TrueTypeFont $Destination)) {
+    Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+    $downloaded = $false
+    foreach ($Url in $Font.Urls) {
+      try {
+        Write-Host "Downloading $($Font.Name) from $Url" -ForegroundColor Cyan
+        Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 60
+        if (Test-TrueTypeFont $Destination) { $downloaded = $true; break }
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+      } catch {
+        Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+        Write-Warning "Font source failed for $($Font.Name): $($_.Exception.Message)"
+      }
+    }
+    if (!$downloaded) { throw "Unable to download a valid $($Font.Name). Check internet access or add the licensed TTF file to $EngineFonts." }
   }
-  $Bytes = [System.IO.File]::ReadAllBytes($Destination)
-  if ($Bytes.Length -lt 4096 -or !((($Bytes[0] -eq 0 -and $Bytes[1] -eq 1 -and $Bytes[2] -eq 0 -and $Bytes[3] -eq 0)) -or (($Bytes[0] -eq 79 -and $Bytes[1] -eq 84 -and $Bytes[2] -eq 84 -and $Bytes[3] -eq 79)))) {
-    Remove-Item $Destination -Force -ErrorAction SilentlyContinue
-    throw "Downloaded font failed TTF/OTF validation: $($Font.Name)"
-  }
-  Copy-Item $Destination (Join-Path $PublicFonts $Font.Name) -Force
+  Copy-Item -LiteralPath $Destination -Destination (Join-Path $PublicFonts $Font.Name) -Force
 }
-# Copy the two Noto families already bundled with the project to the UI assets.
-Copy-Item (Join-Path $EngineFonts 'NotoSansBengali-Regular.ttf') (Join-Path $PublicFonts 'NotoSansBengali-Regular.ttf') -Force
-Copy-Item (Join-Path $EngineFonts 'NotoSansBengali-Bold.ttf') (Join-Path $PublicFonts 'NotoSansBengali-Bold.ttf') -Force
-Write-Host 'Font pack is ready (6 families).' -ForegroundColor Green
+
+# Copy the Noto families already included with the project to the UI assets.
+foreach ($Name in @('NotoSansBengali-Regular.ttf','NotoSansBengali-Bold.ttf','NotoSerifBengali-Regular.ttf')) {
+  $Source = Join-Path $EngineFonts $Name
+  if (!(Test-TrueTypeFont $Source)) { throw "Bundled Noto font is missing or invalid: $Source" }
+  Copy-Item -LiteralPath $Source -Destination (Join-Path $PublicFonts $Name) -Force
+}
+
+$Required = @('HindSiliguri-Regular.ttf','NotoSansBengali-Regular.ttf','NotoSansBengali-Bold.ttf','NotoSerifBengali-Regular.ttf','BalooDa2.ttf','TiroBangla-Regular.ttf','Kalpurush.ttf')
+$Missing = @($Required | Where-Object { !(Test-TrueTypeFont (Join-Path $EngineFonts $_)) })
+if ($Missing.Count -gt 0) { throw ('Font pack incomplete: ' + ($Missing -join ', ')) }
+Write-Host 'Font pack verified: all 6 Bengali font families are ready.' -ForegroundColor Green

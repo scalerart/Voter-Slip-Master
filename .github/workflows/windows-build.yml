@@ -69,6 +69,10 @@ jobs:
           "TESSDATA_PREFIX=$PWD\resources\tesseract\tessdata" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           & (Join-Path $sourceDir 'tesseract.exe') --list-langs
 
+      - name: Download and verify Bengali font pack
+        shell: pwsh
+        run: .\scripts\download-fonts.ps1
+
       - name: Python syntax check
         run: python -m compileall -q python-engine scripts tests
 
