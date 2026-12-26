@@ -217,7 +217,7 @@ export default function App() {
       setPdfFontPath(settings?.pdf_font_path || '');
       setPdfFontPreset((settings?.font_family || '').includes('Bold') ? 'bold' : 'regular');
       if (!settingsLoaded.current) {
-        setQualityDpi(settings?.quality_dpi || 200);
+        setQualityDpi(settings?.quality_dpi || 150);
         setPageSize(settings?.default_page_size || 'A4');
         setPerPage(settings?.default_per_page || 4);
         setOrientation(settings?.default_orientation || 'auto');
@@ -1315,7 +1315,7 @@ export default function App() {
                   <select value={qualityDpi} onChange={e => setQualityDpi(Number(e.target.value))} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm">
                     {[75, 100, 150, 200, 300].map(dpi => (
                       <option key={dpi} value={dpi}>
-                        {dpi} DPI{dpi === 75 ? ' · fastest' : dpi === 200 ? ' · balanced' : dpi === 300 ? ' · highest detail' : ''}
+                        {dpi} DPI{dpi === 100 ? ' · দ্রুত' : dpi === 150 ? ' · প্রস্তাবিত' : dpi === 300 ? ' · সর্বোচ্চ বিস্তারিত' : dpi === 75 ? ' · দ্রুততম' : ''}
                       </option>
                     ))}
                   </select>

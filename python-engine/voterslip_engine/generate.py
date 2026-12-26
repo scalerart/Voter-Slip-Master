@@ -216,7 +216,7 @@ def generate_slips_pdf(
     margin_mm: float = 5.0,
     gap_mm: float = 2.0,
     orientation: str = "auto",
-    quality_dpi: int = 200,
+    quality_dpi: int = 150,
     print_mode: str = "normal",
 ):
     t0 = time.perf_counter()
@@ -333,6 +333,7 @@ def generate_slips_pdf(
                 raise ValueError("PDF মান 75, 100, 150, 200 অথবা 300 DPI হতে হবে")
             cached_page_no = None
             cached_page_image = None
+            cached_page_pix = None
             for idx, row in enumerate(crops_cursor):
                 voter_serial = str(row["original_serial"] or "") if metadata_mode else ""
                 if metadata_mode:
@@ -348,15 +349,19 @@ def generate_slips_pdf(
                     if cached_page_no != page_no:
                         if cached_page_image is not None:
                             cached_page_image.close()
-                        page_pix = source_page.get_pixmap(
+                        # Keep the MuPDF pixmap alive and expose its RGB buffer to
+                        # Pillow without copying the full source page into Python
+                        # memory. This is a meaningful win on multi-hundred-page
+                        # voter lists and keeps peak RAM bounded to one source page.
+                        cached_page_pix = source_page.get_pixmap(
                             matrix=_page_render_matrix(page_rect, quality_dpi),
-                            alpha=False, annots=False
+                            colorspace=fitz.csRGB, alpha=False, annots=False
                         )
-                        cached_page_image = Image.frombytes(
-                            "RGB", (page_pix.width, page_pix.height), page_pix.samples
+                        cached_page_image = Image.frombuffer(
+                            "RGB", (cached_page_pix.width, cached_page_pix.height),
+                            cached_page_pix.samples_mv, "raw", "RGB", 0, 1
                         )
                         cached_page_no = page_no
-                        del page_pix
                     page_image = cached_page_image
                     px0 = max(0, int(round(page_image.width * float(geometry.get("x", 0)))))
                     py0 = max(0, int(round(page_image.height * float(geometry.get("y", 0)))))
@@ -403,7 +408,7 @@ def generate_slips_pdf(
                         combined = f"{label} {str(value or '')}".strip()
                         _draw_fitted_text(
                             c, text_x, text_y, text_w, text_h,
-                            combined, max_font=18.0, align="left", wrap=False
+                            combined, max_font=18.0, align="left", wrap=True
                         )
                     _draw_hidden_unicode_text(c, x + 2, y + 2, font_name, (
                         voter_serial, cand["name"], cand["position"], cand["symbol_name"],
@@ -463,7 +468,8 @@ def generate_slips_pdf(
                         c, x + left_col_w + 4,
                         strip_y + strip_h - (line_no + 1) * metadata_line_h,
                         w - left_col_w - 8, metadata_line_h,
-                        value, max_font=metadata_font, align="left", wrap=False,
+                        value, max_font=metadata_font, align="left",
+                        wrap=(line_no == 0),
                     )
     
                 crop_x = x + left_col_w + 3
@@ -493,6 +499,7 @@ def generate_slips_pdf(
         finally:
             if cached_page_image is not None:
                 cached_page_image.close()
+            cached_page_pix = None
             if source_doc is not None:
                 source_doc.close()
         elapsed = round(time.perf_counter() - t0, 2)
@@ -516,7 +523,7 @@ def generate_batch_pdfs(
     margin_mm: float = 5.0,
     gap_mm: float = 2.0,
     orientation: str = "auto",
-    quality_dpi: int = 200,
+    quality_dpi: int = 150,
     print_mode: str = "normal",
 ):
     t0 = time.perf_counter()

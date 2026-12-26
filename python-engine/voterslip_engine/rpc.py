@@ -24,7 +24,7 @@ def handle_request(method: str, params: dict):
             "storage_root": get_setting("storage_root", os.path.join(APP_DIR, "data")),
             "font_family": os.path.basename(get_setting("pdf_font_path", "") or "NotoSansBengali-Regular.ttf"),
             "pdf_font_path": get_setting("pdf_font_path", ""),
-            "quality_dpi": int(get_setting("quality_dpi", "200")),
+            "quality_dpi": int(get_setting("quality_dpi", "150")),
             "default_page_size": get_setting("default_page_size", "A4"),
             "default_orientation": get_setting("default_orientation", "auto"),
             "default_per_page": int(get_setting("default_per_page", "4")),
@@ -67,7 +67,7 @@ def handle_request(method: str, params: dict):
         return {"font_path": str(target), "font_name": source.name, "saved": True}
 
     if method == "save_pdf_settings":
-        quality_dpi = int(params.get("quality_dpi", 200))
+        quality_dpi = int(params.get("quality_dpi", 150))
         page_size = str(params.get("default_page_size", "A4")).upper()
         orientation = str(params.get("default_orientation", "auto")).lower()
         per_page = int(params.get("default_per_page", 4))
@@ -422,7 +422,7 @@ def handle_request(method: str, params: dict):
             margin_mm=float(params.get("margin_mm", 5.0)),
             gap_mm=float(params.get("gap_mm", 2.0)),
             orientation=params.get("orientation", "auto"),
-            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "200"))),
+            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "150"))),
             print_mode=params.get("print_mode", get_setting("default_print_mode", "normal")),
         )
 
@@ -439,7 +439,7 @@ def handle_request(method: str, params: dict):
             margin_mm=float(params.get("margin_mm", 5.0)),
             gap_mm=float(params.get("gap_mm", 2.0)),
             orientation=params.get("orientation", "auto"),
-            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "200"))),
+            quality_dpi=int(params.get("quality_dpi", get_setting("quality_dpi", "150"))),
             print_mode=params.get("print_mode", get_setting("default_print_mode", "normal")),
         )
 

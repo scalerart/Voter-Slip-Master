@@ -496,7 +496,7 @@ class EngineValidationTests(unittest.TestCase):
                 db.init_db()
                 with patch.object(rpc, "get_conn", db.get_conn):
                     defaults = rpc.handle_request("get_settings", {})
-                    self.assertEqual(defaults["quality_dpi"], 200)
+                    self.assertEqual(defaults["quality_dpi"], 150)
                     self.assertIn(defaults["default_print_mode"], ("normal", "cut_stack"))
                     rpc.handle_request("save_pdf_settings", {
                         "quality_dpi": 200, "default_page_size": "LEGAL",
