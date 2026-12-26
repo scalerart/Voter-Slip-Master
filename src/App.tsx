@@ -9,7 +9,6 @@ declare global {
   interface Window {
     api: {
       rpc: (method: string, params?: any) => Promise<any>;
-      generateHtmlTemplatePdf: (params: any) => Promise<any>;
       pickPdf: () => Promise<string | null>;
       pickImage: () => Promise<string | null>;
       pickFont: () => Promise<string | null>;
@@ -82,7 +81,6 @@ export default function App() {
   const tr = (bn: string, en: string) => uiLang === 'bn' ? bn : en;
   const [imports, setImports] = useState<any[]>([]);
   const [candidates, setCandidates] = useState<any[]>([]);
-  const [htmlTemplates, setHtmlTemplates] = useState<any[]>([]);
   const [stats, setStats] = useState({ imports: 0, crops: 0, candidates: 0, exports: 0 });
   const [exportJobs, setExportJobs] = useState<any[]>([]);
   const [status, setStatus] = useState<{ type: 'ok' | 'warn' | 'err'; text: string; filePath?: string } | null>(null);
@@ -90,6 +88,10 @@ export default function App() {
 
   // Filters
   const [searchGeo, setSearchGeo] = useState('');
+  const [serialQuery, setSerialQuery] = useState('');
+  const [serialResults, setSerialResults] = useState<any[]>([]);
+  const [serialPreview, setSerialPreview] = useState<any | null>(null);
+  const [serialSearching, setSerialSearching] = useState(false);
   const [filterGender, setFilterGender] = useState<'all' | 'male' | 'female'>('all');
 
   // Import form
@@ -108,6 +110,8 @@ export default function App() {
   const [qualityDpi, setQualityDpi] = useState(200);
   const [pdfFontName, setPdfFontName] = useState('NotoSansBengali-Regular.ttf');
   const [pdfFontPath, setPdfFontPath] = useState('');
+  const [pdfFontPreset, setPdfFontPreset] = useState<'regular' | 'bold'>('regular');
+  const [uiFontPreset, setUiFontPreset] = useState<'noto' | 'system'>(() => localStorage.getItem('voterslip-font') === 'system' ? 'system' : 'noto');
   const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => (localStorage.getItem('voterslip-theme') === 'dark' ? 'dark' : 'light'));
   const settingsLoaded = useRef(false);
   const [filterDistrict, setFilterDistrict] = useState('');
@@ -122,7 +126,6 @@ export default function App() {
   const [candPos, setCandPos] = useState('');
   const [symbolName, setSymbolName] = useState('');
   const [sloganTop, setSloganTop] = useState('');
-  const [htmlTemplateId, setHtmlTemplateId] = useState(1);
   const [electionTitle, setElectionTitle] = useState('আসন্ন ইউনিয়ন পরিষদ নির্বাচনে');
   const [areaName, setAreaName] = useState('');
   const [partyLine, setPartyLine] = useState('স্বতন্ত্র / দলীয় মনোনীত');
@@ -198,22 +201,21 @@ export default function App() {
 
   const loadAll = async () => {
     try {
-      const [imps, cands, st, settings, templates, jobs] = await Promise.all([
+      const [imps, cands, st, settings, jobs] = await Promise.all([
         window.api.rpc('get_imports'),
         window.api.rpc('get_candidates'),
         window.api.rpc('get_stats'),
         window.api.rpc('get_settings'),
-        window.api.rpc('get_html_templates'),
         window.api.rpc('get_export_jobs')
       ]);
       setImports(imps || []);
       setCandidates(cands || []);
-      setHtmlTemplates(templates || []);
       setExportJobs(jobs || []);
       setStats(st || { imports: 0, crops: 0, candidates: 0, exports: 0 });
       setStorageRoot(settings?.storage_root || '');
       setPdfFontName(settings?.font_family || 'NotoSansBengali-Regular.ttf');
       setPdfFontPath(settings?.pdf_font_path || '');
+      setPdfFontPreset((settings?.font_family || '').includes('Bold') ? 'bold' : 'regular');
       if (!settingsLoaded.current) {
         setQualityDpi(settings?.quality_dpi || 200);
         setPageSize(settings?.default_page_size || 'A4');
@@ -230,6 +232,7 @@ export default function App() {
         setWard(imps[0].ward || '');
         setPollingCenter(imps[0].polling_center || '');
         setVoterArea(imps[0].voter_area || '');
+        setGender(imps[0].gender === 'female' ? 'female' : 'male');
         setCenterOverride(imps[0].polling_center || '');
         setAreaOverride(imps[0].voter_area || '');
         setWardOverride(imps[0].ward || '');
@@ -318,13 +321,40 @@ export default function App() {
   };
 
 
+  const handleSerialSearch = async () => {
+    if (!serialQuery.trim()) { setSerialResults([]); return; }
+    setSerialSearching(true);
+    try {
+      const rows = await window.api.rpc('search_voter_serial', { serial: serialQuery });
+      setSerialResults(rows || []); setSerialPreview(null);
+      if (!rows?.length) setStatus({ type: 'warn', text: 'এই সিরিয়াল নম্বরের কোনো ভোটার পাওয়া যায়নি।' });
+    } catch (e: any) { setStatus({ type: 'err', text: 'সিরিয়াল খোঁজা যায়নি: ' + e.message }); }
+    finally { setSerialSearching(false); }
+  };
+
+  const handleSerialPreview = async (cropId: number) => {
+    try {
+      const result = await window.api.rpc('preview_voter_serial', { crop_id: cropId });
+      setSerialPreview(result);
+    } catch (e: any) { setStatus({ type: 'err', text: 'ভোটারের ক্রপ দেখা যায়নি: ' + e.message }); }
+  };
+
+  const handleDeleteExportJob = async (job: any) => {
+    if (!window.confirm(`এই PDF Job এবং এর PDF ফাইল মুছে ফেলবেন?\n${job.output_path}`)) return;
+    try {
+      await window.api.rpc('delete_export_job', { id: job.id, delete_file: true });
+      await loadAll();
+      setStatus({ type: 'ok', text: 'PDF Job ও ফাইল মুছে ফেলা হয়েছে।' });
+    } catch (e: any) { setStatus({ type: 'err', text: 'Job মুছতে সমস্যা: ' + e.message }); }
+  };
+
   const handleUpdateImportMetadata = async () => {
     if (!selImport) return setStatus({ type: 'warn', text: 'আগে তালিকা ট্যাব থেকে একটি ভোটার তালিকা নির্বাচন করুন।' });
     setBusy(true);
     try {
       await window.api.rpc('update_import_metadata', {
         import_id: selImport, district, upazila, union_name: unionName,
-        ward, polling_center: pollingCenter, voter_area: voterArea
+        ward, polling_center: pollingCenter, voter_area: voterArea, gender
       });
       await loadAll();
       setCenterOverride(pollingCenter);
@@ -360,21 +390,6 @@ export default function App() {
     }
   };
 
-  const handleSaveHtmlTemplate = async () => {
-    const selected = htmlTemplates.find((item:any) => Number(item.id) === Number(htmlTemplateId));
-    const name = window.prompt('নতুন Template-এর নাম লিখুন', selected ? `${selected.name} - Copy` : 'আমার Template');
-    if (!name || !name.trim()) return;
-    try {
-      const saved = await window.api.rpc('save_html_template', {
-        name: name.trim(), design_key: Number(selected?.design_key || htmlTemplateId || 1)
-      });
-      await loadAll();
-      setHtmlTemplateId(Number(saved.id));
-      setStatus({ type: 'ok', text: `“${saved.name}” Template আলাদাভাবে সেভ হয়েছে।` });
-    } catch (e:any) {
-      setStatus({ type: 'err', text: 'Template সেভ করা যায়নি: ' + e.message });
-    }
-  };
 
   const handleSaveCandidate = async () => {
     if (!candName.trim()) return setStatus({ type: 'warn', text: 'প্রার্থীর নাম লিখুন।' });
@@ -384,13 +399,13 @@ export default function App() {
         ...(editingCandidateId ? { id: editingCandidateId } : {}), name: candName, position: candPos, symbol_name: symbolName,
         slogan_top: sloganTop, election_date: electionDate, photo_path: photoPath, symbol_path: symbolPath,
         template_path: templatePath, template_layout: JSON.stringify(templateLayout),
-        html_template_id: htmlTemplateId, election_title: electionTitle, area_name: areaName,
+        election_title: electionTitle, area_name: areaName,
         party_line: partyLine, symbol_slogan: symbolSlogan, printer_credit: printerCredit
       });
       const wasEditing = !!editingCandidateId;
       setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop('');
       setPhotoPath(''); setSymbolPath(''); setTemplatePath(''); setElectionDate('');
-      setHtmlTemplateId(1); setAreaName(''); setPrinterCredit(''); setPartyLine('স্বতন্ত্র / দলীয় মনোনীত'); setSymbolSlogan('মার্কায় ভোট দিন'); setElectionTitle('আসন্ন ইউনিয়ন পরিষদ নির্বাচনে');
+      setAreaName(''); setPrinterCredit(''); setPartyLine('স্বতন্ত্র / দলীয় মনোনীত'); setSymbolSlogan('মার্কায় ভোট দিন'); setElectionTitle('আসন্ন ইউনিয়ন পরিষদ নির্বাচনে');
       setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT);
       setStatus({ type: 'ok', text: wasEditing ? 'প্রার্থীর তথ্য আপডেট হয়েছে!' : 'প্রার্থী প্রোফাইল সফলভাবে সেভ হয়েছে!' });
       await loadAll();
@@ -404,60 +419,66 @@ export default function App() {
   const handleGenerate = async () => {
     if (!selImport || !selCandidate) return setStatus({ type: 'warn', text: 'ভোটার তালিকা এবং প্রার্থী নির্বাচন করুন।' });
     const impObj = imports.find(i => i.id === selImport);
-    const wardLabel = impObj?.ward || 'All';
-    const modeLabel = printMode === 'cut_stack' ? 'CutStack' : 'Normal';
-    const outPath = await window.api.pickSavePdf(`VoterSlips_Ward${wardLabel}_${perPage}up_${modeLabel}.pdf`);
+    const outPath = await window.api.pickSavePdf(`VoterSlips_Ward${impObj?.ward || 'All'}_${perPage}up.pdf`);
     if (!outPath) return;
     setBusy(true);
-    setStatus({ type: 'ok', text: 'নির্বাচিত HTML Template দিয়ে PDF তৈরি হচ্ছে...' });
+    setStatus({ type: 'ok', text: 'আপনার নির্বাচিত স্লিপ ডিজাইন অনুযায়ী PDF তৈরি হচ্ছে...' });
     try {
-      const res = await window.api.generateHtmlTemplatePdf({
+      const res = await window.api.rpc('generate_pdf', {
         import_id: selImport, candidate_id: selCandidate, output_path: outPath,
         per_page: perPage, page_size: pageSize, orientation, quality_dpi: qualityDpi,
-        print_mode: printMode
+        print_mode: printMode, margin_mm: marginMm, gap_mm: gapMm,
+        polling_center: centerOverride, voter_area: areaOverride, ward: wardOverride
       });
-      setStatus({
-        type: 'ok',
-        text: `${res.total_slips}টি স্লিপ (${res.total_pages} পেজ) ${res.template_name} Template দিয়ে তৈরি হয়েছে!`,
-        filePath: res.output_path
+      const candidate = candidates.find(c => c.id === selCandidate);
+      await window.api.rpc('record_export_job', {
+        candidate_id: selCandidate, candidate_name: candidate?.name || '',
+        template_name: candidate?.template_path ? 'Uploaded slip design' : 'Standard voter slip',
+        output_path: res.output_path, total_slips: res.total_slips,
+        total_pages: res.total_pages, print_mode: printMode
       });
-    } catch (e: any) {
-      setStatus({ type: 'err', text: 'PDF এরর: ' + e.message });
-    } finally {
-      setBusy(false);
-    }
+      await loadAll();
+      setStatus({ type: 'ok', text: `${res.total_slips}টি স্লিপ (${res.total_pages} পৃষ্ঠা) ${res.elapsed_sec}s-এ তৈরি হয়েছে।`, filePath: res.output_path });
+    } catch (e: any) { setStatus({ type: 'err', text: 'PDF এরর: ' + e.message }); }
+    finally { setBusy(false); }
   };
 
   const handleBatchGenerate = async () => {
-    if (!batchIds.length || !selCandidate) {
-      return setStatus({ type: 'warn', text: 'ব্যাচ এক্সপোর্টের জন্য অন্তত ১টি তালিকা ও ১টি প্রার্থী নির্বাচন করুন।' });
-    }
-    const outPath = await window.api.pickSavePdf('VoterSlip_Batch_Combined.pdf');
-    if (!outPath) return;
+    if (!batchIds.length || !selCandidate) return setStatus({ type: 'warn', text: 'ব্যাচ এক্সপোর্টের জন্য অন্তত ১টি তালিকা ও ১টি প্রার্থী নির্বাচন করুন।' });
+    const outDir = await window.api.pickFolder();
+    if (!outDir) return;
     setBusy(true);
-    setStatus({ type: 'ok', text: `${batchIds.length}টি তালিকার ভোটার নিয়ে একত্রিত HTML Template PDF তৈরি হচ্ছে...` });
+    setStatus({ type: 'ok', text: `${batchIds.length}টি তালিকার PDF তৈরি হচ্ছে...` });
     try {
-      const res = await window.api.generateHtmlTemplatePdf({
-        import_ids: batchIds, candidate_id: selCandidate, output_path: outPath,
+      const res = await window.api.rpc('generate_batch_pdfs', {
+        import_ids: batchIds, candidate_id: selCandidate, output_dir: outDir,
         per_page: perPage, page_size: pageSize, orientation, quality_dpi: qualityDpi,
-        print_mode: printMode
+        print_mode: printMode, margin_mm: marginMm, gap_mm: gapMm,
+        polling_center: centerOverride, voter_area: areaOverride, ward: wardOverride
       });
-      setStatus({
-        type: 'ok',
-        text: `ব্যাচ সম্পন্ন! ${res.total_slips}টি স্লিপ (${res.total_pages} পেজ) ${res.template_name} Template দিয়ে তৈরি হয়েছে।`,
-        filePath: res.output_path
-      });
-    } catch (e: any) {
-      setStatus({ type: 'err', text: 'ব্যাচ এরর: ' + e.message });
-    } finally {
-      setBusy(false);
-    }
+      const candidate = candidates.find(c => c.id === selCandidate);
+      await loadAll();
+      setStatus({ type: res.failed?.length ? 'warn' : 'ok', text: `ব্যাচ সম্পন্ন: ${res.files_generated}টি PDF, ${res.total_slips}টি স্লিপ। ${res.failed?.length ? `${res.failed.length}টি তালিকায় সমস্যা হয়েছে।` : ''}`, filePath: outDir });
+    } catch (e: any) { setStatus({ type: 'err', text: 'ব্যাচ এরর: ' + e.message }); }
+    finally { setBusy(false); }
   };
 
   useEffect(() => {
     document.documentElement.dataset.theme = themeMode;
+    document.documentElement.dataset.font = uiFontPreset;
+    localStorage.setItem('voterslip-font', uiFontPreset);
     localStorage.setItem('voterslip-theme', themeMode);
-  }, [themeMode]);
+  }, [themeMode, uiFontPreset]);
+
+  const handleBuiltinFont = async (fontKey: 'regular' | 'bold') => {
+    try {
+      const saved = await window.api.rpc('select_builtin_pdf_font', { font_key: fontKey });
+      setPdfFontPath(saved.font_path);
+      setPdfFontName(saved.font_name);
+      setPdfFontPreset(fontKey);
+      setStatus({ type: 'ok', text: 'PDF ফন্ট পরিবর্তন হয়েছে: ' + saved.font_name });
+    } catch (e: any) { setStatus({ type: 'err', text: e.message }); }
+  };
 
   const handleSelectPdfFont = async () => {
     const fontPath = await window.api.pickFont();
@@ -514,7 +535,6 @@ export default function App() {
     setEditingCandidateId(c.id); setCandName(c.name || ''); setCandPos(c.position || '');
     setSymbolName(c.symbol_name || ''); setSloganTop(c.slogan_top || '');
     setElectionDate(c.election_date || '');
-    setHtmlTemplateId(Number(c.html_template_id || 1));
     setElectionTitle(c.election_title || 'আসন্ন ইউনিয়ন পরিষদ নির্বাচনে');
     setAreaName(c.area_name || ''); setPartyLine(c.party_line || 'স্বতন্ত্র / দলীয় মনোনীত');
     setSymbolSlogan(c.symbol_slogan || 'মার্কায় ভোট দিন'); setPrinterCredit(c.printer_credit || '');
@@ -604,6 +624,7 @@ export default function App() {
       setWard(imp.ward || '');
       setPollingCenter(imp.polling_center || '');
       setVoterArea(imp.voter_area || '');
+      setGender(imp.gender === 'female' ? 'female' : 'male');
     }
   };
 
@@ -649,7 +670,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.5.1</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.6.0</span>
               </div>
               <p className="text-xs">Polling & Batch Suite</p>
             </div>
@@ -661,7 +682,7 @@ export default function App() {
               { id: 'dashboard', label: tr('ড্যাশবোর্ড', 'Dashboard'), icon: Grid2X2 },
               { id: 'import', label: tr('ভোটার PDF Import', 'Import Voter PDF'), icon: FileUp },
               { id: 'locations', label: tr('Voter Database', 'Voter Database'), icon: Users },
-              { id: 'candidates', label: tr('প্রার্থী ও টেমপ্লেট', 'Candidates & Templates'), icon: Layers },
+              { id: 'candidates', label: tr('প্রার্থী প্রোফাইল', 'Candidate Profiles'), icon: Layers },
               { id: 'generate', label: tr('স্লিপ তৈরি ও প্রিন্ট', 'Create Slips & Print'), icon: Printer },
               { id: 'history', label: tr('ইতিহাস ও কাজ', 'History & Jobs'), icon: CheckCircle2 },
               { id: 'settings', label: tr('সেটিংস', 'Settings'), icon: SlidersHorizontal },
@@ -707,7 +728,7 @@ export default function App() {
 
       <main className="app-main min-w-0 flex-1 overflow-y-auto">
         <div className="app-topbar sticky top-0 z-30 flex items-center justify-between gap-4 px-6 lg:px-8">
-          <div className="min-w-0"><div className="topbar-eyebrow">VOTERSLIP PRO <span>/</span> WORKSPACE</div><div className="topbar-title">{({dashboard:tr('ড্যাশবোর্ড','Dashboard'),import:tr('ভোটার PDF Import','Import Voter PDF'),locations:tr('ভোটার ডেটাবেস','Voter Database'),candidates:tr('প্রার্থী ও টেমপ্লেট','Candidates & Templates'),generate:tr('স্লিপ তৈরি ও প্রিন্ট','Create Slips & Print'),history:tr('ইতিহাস ও কাজ','History & Jobs'),settings:tr('সেটিংস','Settings')} as Record<string,string>)[tab]}</div></div>
+          <div className="min-w-0"><div className="topbar-eyebrow">VOTERSLIP PRO <span>/</span> WORKSPACE</div><div className="topbar-title">{({dashboard:tr('ড্যাশবোর্ড','Dashboard'),import:tr('ভোটার PDF Import','Import Voter PDF'),locations:tr('ভোটার ডেটাবেস','Voter Database'),candidates:tr('প্রার্থী প্রোফাইল','Candidate Profiles'),generate:tr('স্লিপ তৈরি ও প্রিন্ট','Create Slips & Print'),history:tr('ইতিহাস ও কাজ','History & Jobs'),settings:tr('সেটিংস','Settings')} as Record<string,string>)[tab]}</div></div>
           <div className="topbar-actions flex items-center gap-2">
           <button
             onClick={() => setUiLang(uiLang === 'bn' ? 'en' : 'bn')}
@@ -761,8 +782,8 @@ export default function App() {
               {[{label:tr('ভোটার তালিকা','Voter lists'),value:stats.imports,icon:FileUp},{label:tr('মোট ভোটার Crop','Voter records'),value:stats.crops,icon:Users},{label:tr('প্রার্থী প্রোফাইল','Candidates'),value:stats.candidates,icon:Layers},{label:tr('PDF Export Jobs','PDF exports'),value:stats.exports,icon:Printer}].map((item:any)=><div key={item.label} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5"><div className="flex items-center justify-between text-slate-400"><span className="text-xs">{item.label}</span><item.icon size={18}/></div><div className="mt-3 text-3xl font-bold text-white">{Number(item.value||0).toLocaleString()}</div></div>)}
             </div>
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><h3 className="font-semibold text-white">{tr('দ্রুত কাজ শুরু করুন','Quick actions')}</h3><div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2"><button onClick={()=>setTab('import')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><FileUp className="mb-2 text-emerald-400"/>Import Voter PDF</button><button onClick={()=>setTab('locations')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><Users className="mb-2 text-emerald-400"/>Voter Database</button><button onClick={()=>setTab('candidates')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><Layers className="mb-2 text-emerald-400"/>Candidates & Templates</button><button onClick={()=>setTab('generate')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><Printer className="mb-2 text-emerald-400"/>Create / Export Slips</button></div></div>
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><div className="flex items-center justify-between"><h3 className="font-semibold text-white">{tr('সাম্প্রতিক PDF Jobs','Recent PDF jobs')}</h3><button onClick={()=>setTab('history')} className="text-xs text-emerald-300">{tr('সব দেখুন','View all')}</button></div>{exportJobs.slice(0,4).length ? exportJobs.slice(0,4).map((job:any)=><div key={job.id} className="mt-3 flex items-center justify-between gap-3 border-t border-slate-800 pt-3"><div className="min-w-0"><div className="truncate text-sm text-slate-200">{job.candidate_name || 'Candidate'} · {job.template_name}</div><div className="text-xs text-slate-500">{job.total_slips} slips · {job.total_pages} pages · {job.print_mode}</div></div><button onClick={()=>window.api.openInFolder(job.output_path)} className="shrink-0 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300"><FolderOpen size={13}/></button></div>):<p className="mt-4 text-sm text-slate-500">{tr('এখনো কোনো PDF Export করা হয়নি।','No PDF exports yet.')}</p>}</div>
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><h3 className="font-semibold text-white">{tr('দ্রুত কাজ শুরু করুন','Quick actions')}</h3><div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2"><button onClick={()=>setTab('import')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><FileUp className="mb-2 text-emerald-400"/>Import Voter PDF</button><button onClick={()=>setTab('locations')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><Users className="mb-2 text-emerald-400"/>Voter Database</button><button onClick={()=>setTab('candidates')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><Layers className="mb-2 text-emerald-400"/>Candidate Profiles</button><button onClick={()=>setTab('generate')} className="rounded-xl border border-slate-700 bg-slate-950 p-3 text-left text-sm text-slate-200 hover:border-emerald-500/50"><Printer className="mb-2 text-emerald-400"/>Create / Export Slips</button></div></div>
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><div className="flex items-center justify-between"><h3 className="font-semibold text-white">{tr('সাম্প্রতিক PDF Jobs','Recent PDF jobs')}</h3><button onClick={()=>setTab('history')} className="text-xs text-emerald-300">{tr('সব দেখুন','View all')}</button></div>{exportJobs.slice(0,4).length ? exportJobs.slice(0,4).map((job:any)=><div key={job.id} className="mt-3 flex items-center justify-between gap-3 border-t border-slate-800 pt-3"><div className="min-w-0"><div className="truncate text-sm text-slate-200">{job.candidate_name || 'Candidate'} · {job.template_name || 'Voter slip PDF'}</div><div className="text-xs text-slate-500">{job.total_slips} slips · {job.total_pages} pages · {job.print_mode}</div></div><button onClick={()=>window.api.openInFolder(job.output_path)} className="shrink-0 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300"><FolderOpen size={13}/></button></div>):<p className="mt-4 text-sm text-slate-500">{tr('এখনো কোনো PDF Export করা হয়নি।','No PDF exports yet.')}</p>}</div>
             </div>
           </div>
         )}
@@ -822,8 +843,14 @@ export default function App() {
               <button disabled={busy || !canImport} onClick={handleImport} className="sm:col-span-2 xl:col-span-3 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 font-semibold text-sm text-white disabled:opacity-50">
                 {busy ? tr('ইম্পোর্ট ও ক্রপ চলছে...', 'Importing and cropping...') : tr('এক ক্লিকে দ্রুত ইম্পোর্ট করুন', 'Import quickly')}
               </button>
+              <label className="sm:col-span-2 xl:col-span-3 flex flex-col gap-2 text-xs text-slate-300">সম্পাদনার জন্য ইম্পোর্ট করা ভোটার তালিকা নির্বাচন করুন
+                <select value={selImport || ''} onChange={e=>selectImport(Number(e.target.value))} className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm">
+                  <option value="">তালিকা নির্বাচন করুন</option>
+                  {imports.map((imp:any)=><option key={imp.id} value={imp.id}>{imp.district} / {imp.upazila} / {imp.union_name} / ওয়ার্ড {imp.ward} / {imp.polling_center || 'কেন্দ্র নেই'} / {imp.gender==='male'?'পুরুষ':'মহিলা'}</option>)}
+                </select>
+              </label>
               <button disabled={busy || !selImport} onClick={handleUpdateImportMetadata} className="sm:col-span-2 xl:col-span-3 px-4 py-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 text-sm font-semibold text-sky-200 hover:bg-sky-500/15 disabled:opacity-40">
-                নির্বাচিত ভোটার তালিকার কেন্দ্র / এলাকা / ওয়ার্ডের তথ্য আপডেট করুন
+                জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড / কেন্দ্র / লিঙ্গের পরিবর্তন সংরক্ষণ করুন
               </button>
             </div>
 
@@ -858,6 +885,13 @@ export default function App() {
               <button onClick={() => { setFilterDistrict(''); setFilterUpazila(''); setFilterUnion(''); setFilterWard(''); setFilterCenter(''); setFilterGender('all'); setSearchGeo(''); }} className="mt-auto rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300">
                 {tr('ফিল্টার রিসেট', 'Reset filters')}
               </button>
+            </div>
+
+            <div className="rounded-2xl border border-emerald-500/20 bg-slate-900/70 p-4 space-y-3">
+              <div><h3 className="font-semibold text-white">{tr('ভোটার সিরিয়াল দিয়ে খুঁজুন','Find voter by serial')}</h3><p className="text-xs text-slate-400 mt-1">০১ / ০০১ / ০০০১ / ০০০০০০১—শুরুর শূন্য থাকুক বা না থাকুক, একই সিরিয়াল হিসেবে খোঁজা হবে।</p></div>
+              <div className="flex flex-col sm:flex-row gap-2"><input value={serialQuery} onChange={e=>setSerialQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&handleSerialSearch()} placeholder="যেমন: ০০০১" className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"/><button disabled={serialSearching} onClick={handleSerialSearch} className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{serialSearching?'খোঁজা হচ্ছে...':'সিরিয়াল খুঁজুন'}</button></div>
+              {serialResults.length>0 && <div className="space-y-2">{serialResults.map((r:any)=><div key={r.crop_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div><div className="font-semibold text-emerald-300">সিরিয়াল: {r.original_serial} · পৃষ্ঠা {r.page_num}</div><div className="mt-1 text-xs text-slate-300">{r.district} / {r.upazila} / {r.union_name} / ওয়ার্ড {r.ward} · {r.polling_center || 'কেন্দ্র উল্লেখ নেই'} · {r.gender==='male'?'পুরুষ':'মহিলা'}</div><div className="mt-1 text-[11px] text-slate-500">{r.file_name}</div></div><div className="flex gap-2"><button onClick={()=>handleSerialPreview(r.crop_id)} className="rounded-lg border border-emerald-500/30 px-3 py-2 text-xs text-emerald-300">ক্রপ দেখুন</button><button onClick={()=>window.api.openInFolder(r.source_path)} className="rounded-lg border border-sky-500/30 px-3 py-2 text-xs text-sky-300">মূল PDF</button></div></div>)}</div>}
+              {serialPreview && <div className="rounded-xl border border-emerald-500/20 bg-white p-3"><div className="mb-2 text-xs font-semibold text-slate-700">সিরিয়াল {serialPreview.serial} · পৃষ্ঠা {serialPreview.page_num} · বর্ডার ছাড়া ভোটার ক্রপ</div><img src={serialPreview.data_url} alt={`Serial ${serialPreview.serial}`} className="mx-auto max-h-56 w-full object-contain"/></div>}
             </div>
 
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-x-auto">
@@ -967,8 +1001,6 @@ export default function App() {
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রতীকের নাম", "Symbol Name")}<input value={symbolName} onChange={e => setSymbolName(e.target.value)} placeholder="প্রতীকের নাম লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("উপরের স্লোগান", "Header Slogan")}<input value={sloganTop} onChange={e => setSloganTop(e.target.value)} placeholder="স্লোগান লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("ভোট গ্রহণের তারিখ", "Election date")}<input type="date" value={electionDate} onChange={e => setElectionDate(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('HTML Slip Template', 'HTML Slip Template')}<select value={htmlTemplateId} onChange={e => setHtmlTemplateId(Number(e.target.value))} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm">{htmlTemplates.map((t:any) => <option key={t.id} value={t.id}>{t.name}</option>)}</select><span className="text-[10px] text-slate-500">{tr('এই Template প্রোফাইলের সঙ্গে সেভ হবে এবং PDF Export-এ ব্যবহৃত হবে।', 'Saved with this candidate profile and used for PDF export.')}</span></label>
-              <div className="flex items-end"><button type="button" onClick={handleSaveHtmlTemplate} className="w-full rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">{tr('নতুন নামে Template সেভ করুন', 'Save template as new')}</button></div>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('নির্বাচনের শিরোনাম', 'Election title')}<input value={electionTitle} onChange={e=>setElectionTitle(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('আসন / এলাকা', 'Area / Seat')}<input value={areaName} onChange={e=>setAreaName(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('দল / মনোনয়ন লাইন', 'Party / nomination line')}<input value={partyLine} onChange={e=>setPartyLine(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
@@ -979,12 +1011,12 @@ export default function App() {
               <div className="sm:col-span-2 rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-white">{tr('স্লিপ টেমপ্লেট ও লেয়ার ডিজাইন', 'Slip Template and Layer Designer')}</div>
-                    <div className="text-xs text-slate-400 mt-1">{tr('PNG, JPG বা WEBP টেমপ্লেট দিন, তারপর ভোটার তথ্য, কেন্দ্র, এলাকা ও ওয়ার্ড বক্স টেনে বসান।', 'Upload PNG, JPG or WEBP, then drag and resize the voter, centre, area and ward boxes.')}</div>
+                    <div className="text-sm font-semibold text-white">{tr('আপলোড করা স্লিপ ডিজাইন', 'Uploaded slip design')}</div>
+                    <div className="text-xs text-slate-400 mt-1">{tr('আপনার স্লিপের ব্যাকগ্রাউন্ড PNG/JPG/WEBP হিসেবে দিন; ভোটারের তথ্য, কেন্দ্র, এলাকা ও ওয়ার্ড নির্দিষ্ট স্থানে বসান।', 'Upload your slip artwork as PNG/JPG/WEBP, then position voter details and location fields.')}</div>
                   </div>
                   <div className="flex gap-2">
                     <button onClick={async () => { const p = await window.api.pickImage(); if (p) setTemplatePath(p); }} className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-emerald-200">
-                      {templatePath ? tr('টেমপ্লেট বদলান', 'Change template') : tr('টেমপ্লেট আপলোড', 'Upload template')}
+                      {templatePath ? tr('স্লিপ ডিজাইন বদলান', 'Change slip design') : tr('স্লিপ ডিজাইন আপলোড', 'Upload slip design')}
                     </button>
                     <button onClick={() => setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT)} className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">{tr('অবস্থান রিসেট', 'Reset positions')}</button>
                   </div>
@@ -1028,7 +1060,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="rounded-lg border border-dashed border-slate-700 px-4 py-8 text-center text-xs text-slate-500">
-                    টেমপ্লেট আপলোড করলে এখানে টেনে-সরানোর ডিজাইনার দেখা যাবে।
+                    স্লিপ ডিজাইন আপলোড করলে এখানে টেনে-সরানোর ডিজাইনার দেখা যাবে।
                   </div>
                 )}
                 {templatePath && (
@@ -1066,7 +1098,7 @@ export default function App() {
                 )}
               </div>
               <button onClick={handleSaveCandidate} className="sm:col-span-2 px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 font-semibold text-sm text-white">{editingCandidateId ? tr('পরিবর্তন সংরক্ষণ করুন', 'Save changes') : tr('প্রার্থী সেভ করুন', 'Save candidate')}</button>
-              {editingCandidateId && <button onClick={() => { setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop(''); setElectionDate(''); setPhotoPath(''); setSymbolPath(''); setTemplatePath(''); setHtmlTemplateId(1); setElectionTitle('আসন্ন ইউনিয়ন পরিষদ নির্বাচনে'); setAreaName(''); setPartyLine('স্বতন্ত্র / দলীয় মনোনীত'); setSymbolSlogan('মার্কায় ভোট দিন'); setPrinterCredit(''); setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT); }} className="sm:col-span-2 text-xs text-slate-400 hover:text-white">সম্পাদনা বাতিল</button>}
+              {editingCandidateId && <button onClick={() => { setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop(''); setElectionDate(''); setPhotoPath(''); setSymbolPath(''); setTemplatePath(''); setElectionTitle('আসন্ন ইউনিয়ন পরিষদ নির্বাচনে'); setAreaName(''); setPartyLine('স্বতন্ত্র / দলীয় মনোনীত'); setSymbolSlogan('মার্কায় ভোট দিন'); setPrinterCredit(''); setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT); }} className="sm:col-span-2 text-xs text-slate-400 hover:text-white">সম্পাদনা বাতিল</button>}
             </div>
 
             <div className="space-y-3">
@@ -1087,7 +1119,6 @@ export default function App() {
                         <div className="truncate font-semibold text-white">{c.name}</div>
                         <div className="mt-1 truncate text-xs text-slate-400">{c.position || tr('পদবী উল্লেখ নেই', 'Position not set')}</div>
                         <div className="mt-2 inline-flex rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300">{c.symbol_name || tr('প্রতীক নেই', 'No symbol')}</div>
-                        <div className="mt-1 text-[10px] text-slate-500">{htmlTemplates.find((t:any)=>Number(t.id)===Number(c.html_template_id))?.name || 'HTML Template 1'}</div>
                       </div>
                     </div>
                     <div className="mt-4 flex justify-end gap-2">
@@ -1250,8 +1281,8 @@ export default function App() {
           </div>
         )}
         {tab === 'history' && (
-          <div className="space-y-5"><div><h2 className="text-2xl font-bold text-white">History & Jobs</h2><p className="mt-1 text-sm text-slate-400">{tr('সাম্প্রতিক PDF Export, Template ও Cut & Stack কাজের রেকর্ড।','Recent PDF exports, templates and Cut & Stack job records.')}</p></div>
-            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">{exportJobs.length ? exportJobs.map((job:any)=><div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4 last:border-0"><div className="min-w-0"><div className="font-semibold text-white">{job.candidate_name || 'Candidate'} · {job.template_name}</div><div className="mt-1 text-xs text-slate-400">{job.total_slips} {tr('স্লিপ','slips')} · {job.total_pages} {tr('পৃষ্ঠা','pages')} · {job.print_mode === 'cut_stack' ? 'Cut & Stack' : 'Normal'} · {job.created_at}</div><div className="mt-1 max-w-2xl truncate text-[10px] text-slate-500">{job.output_path}</div></div><button onClick={()=>window.api.openInFolder(job.output_path)} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-emerald-300"><FolderOpen size={14} className="mr-1 inline"/>{tr('ফাইল খুলুন','Show file')}</button></div>):<div className="p-8 text-center text-sm text-slate-500">{tr('এখনো কোনো Export History নেই।','No export history yet.')}</div>}</div>
+          <div className="space-y-5"><div><h2 className="text-2xl font-bold text-white">History & Jobs</h2><p className="mt-1 text-sm text-slate-400">{tr('সাম্প্রতিক PDF তৈরি, খোলা ও মুছে ফেলার ইতিহাস।','Recent PDF jobs, open and delete history.')}</p></div>
+            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">{exportJobs.length ? exportJobs.map((job:any)=><div key={job.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4 last:border-0"><div className="min-w-0"><div className="font-semibold text-white">{job.candidate_name || 'Candidate'} · {job.template_name || 'Voter slip PDF'}</div><div className="mt-1 text-xs text-slate-400">{job.total_slips} {tr('স্লিপ','slips')} · {job.total_pages} {tr('পৃষ্ঠা','pages')} · {job.print_mode === 'cut_stack' ? 'Cut & Stack' : 'Normal'} · {job.created_at}</div><div className="mt-1 max-w-2xl truncate text-[10px] text-slate-500">{job.output_path}</div></div><div className="flex gap-2"><button onClick={()=>window.api.openInFolder(job.output_path)} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-emerald-300"><FolderOpen size={14} className="mr-1 inline"/>{tr('ফাইল খুলুন','Show file')}</button><button onClick={()=>handleDeleteExportJob(job)} className="rounded-lg border border-rose-500/30 px-3 py-2 text-xs text-rose-300"><Trash2 size={14} className="mr-1 inline"/>মুছুন</button></div></div>):<div className="p-8 text-center text-sm text-slate-500">{tr('এখনো কোনো Export History নেই।','No export history yet.')}</div>}</div>
           </div>
         )}
 
@@ -1265,8 +1296,15 @@ export default function App() {
               <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 space-y-2">
                 <div className="text-sm font-semibold text-emerald-300">{tr('PDF ফন্ট', 'PDF Font')}</div>
                 <div className="text-sm text-slate-200">{pdfFontName} · TTF / OTF</div>
+                <label className="mt-2 flex max-w-sm flex-col gap-1.5 text-xs text-slate-300">{tr('PDF-এর বিল্ট-ইন বাংলা ফন্ট','Built-in Bengali PDF font')}
+                  <select value={pdfFontPreset} onChange={e=>handleBuiltinFont(e.target.value as 'regular'|'bold')} className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm"><option value="regular">Noto Sans Bengali — Regular</option><option value="bold">Noto Sans Bengali — Bold</option></select>
+                </label>
                 <div className="text-xs text-slate-400">{tr('বাংলা যুক্তাক্ষরসহ সঠিক ফলাফলের জন্য বাংলা Glyph ও OpenType shaping সমর্থিত ফন্ট বেছে নিন। নির্বাচিত ফন্ট PDF তৈরির সময় Embed/Render হবে।', 'Choose a font with Bengali glyph coverage and OpenType shaping for correct conjuncts. The selected font is used when generating PDFs.')}</div>
                 <button onClick={handleSelectPdfFont} className="rounded-lg bg-emerald-700 hover:bg-emerald-600 px-3 py-2 text-xs font-semibold text-white">{tr('TTF / OTF ফন্ট নির্বাচন', 'Choose TTF / OTF font')}</button>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4 flex items-center justify-between gap-3">
+                <div><div className="text-sm font-semibold text-slate-100">{tr('UI ফন্ট', 'UI font')}</div><div className="text-xs text-slate-400">{tr('অ্যাপের বাংলা লেখার ফন্ট বেছে নিন','Choose the Bengali typeface used in the app')}</div></div>
+                <select value={uiFontPreset} onChange={e=>setUiFontPreset(e.target.value as 'noto'|'system')} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"><option value="noto">Noto Sans Bengali</option><option value="system">System Bengali</option></select>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4 flex items-center justify-between gap-3">
                 <div><div className="text-sm font-semibold text-slate-100">{tr('অ্যাপের থিম', 'App appearance')}</div><div className="text-xs text-slate-400">{tr('Light অথবা Dark Mode নির্বাচন করুন', 'Choose Light or Dark Mode')}</div></div>

@@ -1,4 +1,4 @@
-# VoterSlip Pro 5.5.0 — HTML Template + OCR Edition
+# VoterSlip Pro 5.6.0 — Smart Voter Crop & PDF Edition
 
 Desktop application for importing voter-list PDFs, storing the import geography and gender metadata, maintaining reusable candidate profiles, and generating printable voter-slip PDFs.
 
@@ -7,11 +7,11 @@ Desktop application for importing voter-list PDFs, storing the import geography 
 - Each imported PDF is identified by a SHA-256 hash. The same byte-identical PDF is rejected on a second import, regardless of the metadata entered on the second attempt.
 - Every import stores district, upazila, union, ward, polling centre, voter area, gender, page count and crop count in SQLite.
 - Voter crop geometry is stored in SQLite. New imports do not save a separate permanent image file for each voter; the original PDF is retained once and crops are rendered on demand.
-- Candidate profiles are stored separately. One Common Candidate Form can be reused with five built-in HTML slip designs; named copies can be saved and selected per candidate.
-- HTML exports embed each original voter crop image in the slip so Bengali text that OCR cannot read remains visually preserved.
+- Candidate profiles are stored separately and can be reused with the uploaded image-based voter-slip artwork. HTML Slip Template rendering and its template manager are not included.
+- The original voter information block is cropped from the source PDF and placed into the selected slip artwork without retyping voter data.
 - Male and female voter PDFs are separate imports and can be selected or batch-generated independently.
 - Scanned PDFs use Tesseract Bengali + English OCR to locate serial anchors. Full 3-column cells are retained when OCR misses a serial, with those records marked unverified.
-- Export history stores the output path, candidate, selected template, slip count, page count and Normal/Cut & Stack mode.
+- Export history stores the output path, candidate, slip count, page count and Normal/Cut & Stack mode; recent PDF jobs can be deleted with their generated file.
 
 ## Windows build requirements
 
@@ -85,16 +85,15 @@ Single PDF generation uses the latest explicitly entered centre, voter-area and 
 - Import records remain strictly scoped to their original district/upazila/union/ward/polling-centre/voter-area/gender metadata. Batch generation creates a separate PDF per selected import.
 - PDF voter-cell crops are trimmed to printed content after excluding the grid inset, reducing blank margins and visible cell borders.
 
-## Reusable voter-slip templates
+## Uploaded voter-slip artwork
 
-- Candidate profiles can save a PNG, JPG or WEBP slip background. The template is reused for every voter in that candidate's PDF output.
-- Drag the voter crop and the polling-centre, voter-area and ward text boxes over the uploaded template; each layer's position is saved with the candidate.
-- Landscape templates switch output pages to landscape and the page grid chooses the closest-fitting cell arrangement. The 4/6/8/10 slip choices, page margins and gaps remain configurable.
-- Single-list output can override the centre, voter area and ward text. Batch output continues to use each import's saved geographic metadata.
-- Import-form geographic fields suggest values already present in imported records while still accepting new locations.
-- Existing candidate databases are migrated automatically to store template paths and layout data.
-- PDF output supports 1, 4, 6, 8 and 10 slips per page, plus legacy 2-up layouts.
-- Bengali candidate and template text is rendered with the bundled Noto Sans Bengali font through PyMuPDF `insert_htmlbox` / MuPDF HarfBuzz shaping. Direct `insert_textbox` glyph placement is not used for visible Bengali labels.
+- Candidate profiles can save a PNG, JPG or WEBP voter-slip background. This is an image artwork workflow, not an HTML Slip Template system.
+- Drag the voter crop and the polling-centre, voter-area, ward and election-date text boxes over the uploaded artwork; positions are saved with the candidate.
+- Landscape artwork switches output pages to landscape and the page grid chooses a suitable cell arrangement. Page count, margins and gaps remain configurable.
+- Single-list output can override the centre, voter area and ward text. Batch output can be generated for multiple imported lists.
+- Import records can be edited by district, upazila, union, ward, polling centre and gender.
+- Voter serial lookup normalizes Bengali/English digits and leading zero padding; it can display the corresponding borderless voter crop.
+- PDF font options include bundled Noto Sans Bengali Regular and Bold, plus user-selected TTF/OTF fonts. UI font selection is independent.
 
 ## Windows build
 
@@ -221,14 +220,15 @@ These are measured container results, not a Windows-PC performance guarantee. Re
 - Default-slip metadata also has one dedicated line per field and ReportLab clipping boundaries, preventing overlap with neighbouring voter or header areas.
 
 
-## v5.5.0 — HTML templates, OCR and job history
+## v5.6.0 — Smart crop, serial lookup and simplified PDF workflow
 
-- The supplied five-design HTML template is connected to the Electron Chromium PDF renderer. HTML/CSS assets are bundled locally; PDF export does not depend on a remote Tailwind or Google Fonts CDN.
-- One shared candidate profile stores the candidate photo, symbol, election title/date, area, party line, slogans, print credit and chosen HTML template.
-- A template can be saved under a separate name and reused by another candidate profile. Saved copies currently point to one of the five built-in design layouts.
-- Single and combined batch exports use the chosen HTML template; Cut & Stack order is applied before Chromium creates the PDF.
-- Scanned/image-only PDFs attempt Bengali + English Tesseract OCR. OCR locates serial anchors; the app preserves all 15 cells on the first voter page and 18 cells on following pages, leaving unrecognized serials unverified instead of dropping the cells.
-- Dashboard and History & Jobs show PDF export activity.
-- The HTML export job limits the source-page image cache to two pages and deletes temporary crop assets after export.
+- Removed the HTML Slip Template manager, HTML template registry, hidden Chromium HTML PDF renderer and its bundled template asset.
+- Single and batch PDF generation now use the native PDF generator and the candidate's uploaded image-based slip artwork.
+- Added serial lookup that compares numeric serials independently of leading-zero width and supports Bengali and English digits.
+- Added on-demand borderless crop preview for a matched voter serial.
+- Added editable district, upazila, union, ward, polling-centre and gender metadata.
+- Added PDF job deletion, including the generated PDF file.
+- Added Regular/Bold bundled Bengali PDF font selection and an independent UI font selector.
+- Verified the two supplied PDFs end-to-end: 869/869 and 1,860/1,860 voter records were detected with serials verified and no OCR fallback required.
 
-See `TEMPLATE_INTEGRATION_STATUS.md`, `OCR_SUPPORT_BN.md` and `RELEASE_NOTES_v5.5.0_BN.md`.
+

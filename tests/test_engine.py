@@ -21,7 +21,6 @@ from voterslip_engine.generate import (
 )
 from voterslip_engine.importer import _save_borderless_voter_crop, _ink_bounds_on_page, _text_voter_blocks, _ocr_voter_cell_specs, _ocr_voter_grid_specs, _serial_sort_value, preview_voter_pdf, preview_crop_samples, import_voter_pdf
 from voterslip_engine.layout import compute_auto_grid, compute_cut_stack_print_indices
-from voterslip_engine.html_templates import list_templates, prepare_html_template_job, cleanup_html_template_job
 from voterslip_engine import db
 import tempfile
 
@@ -427,10 +426,11 @@ class EngineValidationTests(unittest.TestCase):
                 CREATE TABLE candidates (
                     id INTEGER PRIMARY KEY, name TEXT NOT NULL, position TEXT DEFAULT '',
                     symbol_name TEXT DEFAULT '', slogan_top TEXT DEFAULT '',
-                    slogan_bottom TEXT DEFAULT '', photo_path TEXT DEFAULT '',
+                    slogan_bottom TEXT DEFAULT '', photo_path TEXT DEFAULT '', html_template_id INTEGER DEFAULT 1,
                     symbol_path TEXT DEFAULT '', election_date TEXT DEFAULT '',
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE html_templates (id INTEGER PRIMARY KEY, name TEXT, design_key INTEGER);
             """)
             conn.close()
             with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", db_path), \
@@ -441,6 +441,8 @@ class EngineValidationTests(unittest.TestCase):
                     import_columns = {row[1] for row in conn.execute("PRAGMA table_info(imports)")}
                     candidate_columns = {row[1] for row in conn.execute("PRAGMA table_info(candidates)")}
                     crop_columns = {row[1] for row in conn.execute("PRAGMA table_info(voter_crops)")}
+                    html_columns = {row[1] for row in conn.execute("PRAGMA table_info(candidates)")}
+                    html_table = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='html_templates'").fetchone()
                 finally:
                     conn.close()
             self.assertIn("polling_center", import_columns)
@@ -449,6 +451,8 @@ class EngineValidationTests(unittest.TestCase):
             self.assertIn("original_serial", crop_columns)
             self.assertIn("crop_geometry", crop_columns)
             self.assertIn("manual_adjusted", crop_columns)
+            self.assertNotIn("html_template_id", html_columns)
+            self.assertIsNone(html_table)
 
     def test_storage_root_setting_round_trips(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -588,46 +592,6 @@ class EngineValidationTests(unittest.TestCase):
             self.assertEqual(kwargs["ward_override"], "৭")
             conn.close()
 
-    def test_html_template_registry_contains_five_builtin_designs(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
-                db.init_db()
-                templates = list_templates()
-                self.assertEqual(len(templates), 5)
-                self.assertEqual([item["design_key"] for item in templates], [1, 2, 3, 4, 5])
-                self.assertTrue(all(item["is_builtin"] for item in templates))
-
-    def test_html_template_job_renders_saved_candidate_and_crop_assets(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")):
-                db.init_db()
-                source_pdf = os.path.join(directory, "voters.pdf")
-                doc = fitz.open()
-                page = doc.new_page(width=600, height=400)
-                page.draw_rect(fitz.Rect(40, 40, 560, 360), color=(0, 0, 0), fill=(1, 1, 1))
-                page.insert_text((60, 80), "Voter crop test", fontsize=16)
-                doc.save(source_pdf)
-                doc.close()
-                with db.get_conn() as conn:
-                    imp = conn.execute(
-                        "INSERT INTO imports(file_hash,file_name,district,upazila,union_name,ward,polling_center,voter_area,gender,total_pages,total_crops,source_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                        ("a"*64,"voters.pdf","লক্ষ্মীপুর","রায়পুর","সোনাপুর","১","কেন্দ্র","এলাকা","male",1,1,source_pdf)
-                    ).lastrowid
-                    candidate = conn.execute(
-                        "INSERT INTO candidates(name,position,symbol_name,html_template_id,election_title,area_name) VALUES(?,?,?,?,?,?)",
-                        ("পরীক্ষামূলক প্রার্থী","চেয়ারম্যান","ফুটবল",3,"নির্বাচন","সোনাপুর")
-                    ).lastrowid
-                    conn.execute(
-                        "INSERT INTO voter_crops(import_id,page_num,slot_index,image_path,original_serial,crop_geometry) VALUES(?,?,?,?,?,?)",
-                        (imp,1,1,"","০০০১",'{"x":0.05,"y":0.05,"w":0.8,"h":0.8}')
-                    )
-                job = prepare_html_template_job({"import_id":imp,"candidate_id":candidate,"per_page":1,"quality_dpi":90})
-                self.assertEqual(job["design_key"],3)
-                self.assertEqual(job["records"][0]["voterSerial"],"০০০১")
-                self.assertTrue(os.path.isfile(job["records"][0]["cropPath"]))
-                self.assertEqual(job["candidate"]["name"],"পরীক্ষামূলক প্রার্থী")
-                cleanup_html_template_job(job["job_dir"])
-                self.assertFalse(os.path.exists(job["job_dir"]))
 
     def test_text_voter_block_detector_accepts_explicit_textpage(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -706,23 +670,51 @@ class EngineValidationTests(unittest.TestCase):
         self.assertEqual(sum(bool(item[1]) for item in specs), 1)
         self.assertEqual(sum(not bool(item[1]) for item in specs), 14)
 
-    def test_common_candidate_profile_saves_selected_html_template_and_fields(self):
+
+    def test_builtin_pdf_font_is_copied_to_persistent_app_storage(self):
+        from voterslip_engine import rpc
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")), patch.object(rpc, "get_conn", db.get_conn), patch.object(rpc, "APP_DIR", directory):
+                db.init_db()
+                result = rpc.handle_request("select_builtin_pdf_font", {"font_key":"bold"})
+                self.assertTrue(os.path.isfile(result["font_path"]))
+                self.assertTrue(result["font_path"].startswith(directory))
+                self.assertEqual(db.get_setting("pdf_font_path"), result["font_path"])
+
+    def test_serial_search_ignores_leading_zero_width(self):
         from voterslip_engine import rpc
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")), patch.object(rpc, "get_conn", db.get_conn):
                 db.init_db()
-                saved_template = rpc.handle_request("save_html_template", {"name":"My saved design", "design_key":4})
-                saved_candidate = rpc.handle_request("save_candidate", {
-                    "name":"পরীক্ষামূলক প্রার্থী", "position":"চেয়ারম্যান", "symbol_name":"ফুটবল",
-                    "html_template_id":saved_template["id"], "election_title":"নির্বাচন",
-                    "area_name":"সোনাপুর", "party_line":"স্বতন্ত্র", "symbol_slogan":"ভোট দিন",
-                    "printer_credit":"প্রিন্টার", "theme_accent":"#123456", "theme_soft":"#eeeeee"
-                })
-                candidates = rpc.handle_request("get_candidates", {})
-                self.assertEqual(saved_candidate["id"], candidates[0]["id"])
-                self.assertEqual(candidates[0]["html_template_id"], saved_template["id"])
-                self.assertEqual(candidates[0]["election_title"], "নির্বাচন")
-                self.assertEqual(candidates[0]["theme_accent"], "#123456")
+                with db.get_conn() as conn:
+                    imp = conn.execute(
+                        "INSERT INTO imports(file_hash,file_name,district,upazila,union_name,ward,voter_area,gender) VALUES(?,?,?,?,?,?,?,?)",
+                        ("b"*64,"serial.pdf","লক্ষ্মীপুর","রায়পুর","সোনাপুর","৭","চরবগা","male")
+                    ).lastrowid
+                    conn.execute(
+                        "INSERT INTO voter_crops(import_id,page_num,slot_index,image_path,original_serial,crop_geometry) VALUES(?,?,?,?,?,?)",
+                        (imp,3,1,"","০০০০০১",'{"x":0.1,"y":0.1,"w":0.5,"h":0.5}')
+                    )
+                found = rpc.handle_request("search_voter_serial", {"serial":"০১"})
+                self.assertEqual(len(found), 1)
+                self.assertEqual(found[0]["original_serial"], "০০০০০১")
+
+    def test_delete_export_job_removes_history_and_generated_file(self):
+        from voterslip_engine import rpc
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(db, "APP_DIR", directory), patch.object(db, "DB_PATH", os.path.join(directory, "test.db")), patch.object(db, "CROPS_DIR", os.path.join(directory, "crops")), patch.object(rpc, "get_conn", db.get_conn):
+                db.init_db()
+                output = os.path.join(directory, "job.pdf")
+                Path(output).write_bytes(b"%PDF-1.4\n%%EOF")
+                with db.get_conn() as conn:
+                    job_id = conn.execute(
+                        "INSERT INTO export_jobs(candidate_name,output_path) VALUES(?,?)", ("প্রার্থী", output)
+                    ).lastrowid
+                result = rpc.handle_request("delete_export_job", {"id":job_id,"delete_file":True})
+                self.assertTrue(result["deleted"])
+                self.assertTrue(result["file_deleted"])
+                self.assertFalse(os.path.exists(output))
+                self.assertEqual(rpc.handle_request("get_export_jobs", {}), [])
 
     def test_successful_pdf_export_is_recorded_in_history(self):
         from voterslip_engine import rpc
@@ -741,6 +733,17 @@ class EngineValidationTests(unittest.TestCase):
                 self.assertEqual(history[0]["total_slips"], 18)
                 self.assertEqual(history[0]["print_mode"], "cut_stack")
                 self.assertEqual(stats["exports"], 1)
+
+
+class SerialPaddingRegressionTests(unittest.TestCase):
+    def test_serial_anchor_supports_multiple_zero_padding_widths(self):
+        import re
+        from voterslip_engine.importer import _SERIAL_NAME_ANCHOR, _serial_sort_value
+        for serial in ("০১", "০০১", "০০০১", "০০০০১", "০০০০০১", "০০০০০০১", "01", "0000001"):
+            with self.subTest(serial=serial):
+                match = _SERIAL_NAME_ANCHOR.search(f"{serial}. নাম: পরীক্ষামূলক")
+                self.assertIsNotNone(match)
+                self.assertEqual(_serial_sort_value(match.group(1)), 1)
 
 if __name__ == '__main__':
     unittest.main()

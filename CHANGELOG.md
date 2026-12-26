@@ -1,3 +1,10 @@
+## v5.6.0 — Smart crop and simplified native PDF workflow
+
+- Removed the HTML Slip Template subsystem and routed single/batch export through the native PDF generator.
+- Added zero-padding-insensitive serial lookup and borderless voter crop preview.
+- Added editable import geography and gender metadata, recent PDF job deletion and Regular/Bold PDF font presets.
+- Verified both supplied text-layer voter PDFs: 869 and 1,860 records imported with all serials verified.
+
 ## 5.2.0 — Precision Borderless Crop Update
 
 - Render voter crops at 300 DPI for clearer text; save text-layer crops as lossless PNG.

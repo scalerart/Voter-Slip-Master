@@ -567,6 +567,15 @@ def generate_batch_pdfs(
                 print_mode=print_mode,
             )
             results.append(res)
+            try:
+                with get_conn() as history_conn:
+                    history_conn.execute(
+                        "INSERT INTO export_jobs(candidate_id,candidate_name,template_name,output_path,total_slips,total_pages,print_mode) VALUES(?,?,?,?,?,?,?)",
+                        (int(candidate_id), str(cand["name"] if cand else ""), "Batch voter slip PDF",
+                         out_path, int(res.get("total_slips", 0)), int(res.get("total_pages", 0)), print_mode)
+                    )
+            except Exception:
+                pass
         except Exception as exc:
             failed.append({"import_id": imp_id, "error": str(exc)})
 

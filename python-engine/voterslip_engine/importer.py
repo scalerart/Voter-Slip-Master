@@ -403,6 +403,40 @@ def preview_crop_samples(file_path: str, skip_first_page: bool = True, sample_co
     return {"samples": results, "sample_count": len(results), "total_limit": count}
 
 
+
+def preview_voter_crop(source_path: str, page_num: int, geometry: dict, dpi: int = 180) -> str:
+    """Render one stored voter record as a borderless PNG preview."""
+    source = Path(source_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError("মূল ভোটার PDF পাওয়া যায়নি")
+    with fitz.open(str(source)) as doc:
+        index = int(page_num) - 1
+        if index < 0 or index >= len(doc):
+            raise ValueError("ভোটারের PDF পৃষ্ঠা পাওয়া যায়নি")
+        page = doc[index]
+        scale = max(96, min(300, int(dpi))) / 72.0
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False, annots=False)
+        image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        x0 = max(0, int(round(image.width * float(geometry.get("x", 0)))))
+        y0 = max(0, int(round(image.height * float(geometry.get("y", 0)))))
+        x1 = min(image.width, int(round(image.width * (float(geometry.get("x", 0)) + float(geometry.get("w", 1))))))
+        y1 = min(image.height, int(round(image.height * (float(geometry.get("y", 0)) + float(geometry.get("h", 1))))))
+        if x1 <= x0 or y1 <= y0:
+            image.close()
+            raise ValueError("ভোটারের ক্রপ সীমানা সঠিক নয়")
+        crop = image.crop((x0, y0, x1, y1))
+        image.close()
+        class CropPix:
+            width, height = crop.size
+            samples = crop.tobytes()
+        with tempfile.TemporaryDirectory(prefix="voterslip-serial-preview-") as temp_dir:
+            target = Path(temp_dir) / "voter.png"
+            _save_borderless_voter_crop(CropPix(), target, auto_trim=True, remove_edge_rules=True, clarity=True)
+            encoded = base64.b64encode(target.read_bytes()).decode("ascii")
+        crop.close()
+        return "data:image/png;base64," + encoded
+
+
 def import_voter_pdf(
     file_path: str, district: str, upazila: str, union_name: str, ward: str,
     polling_center: str, voter_area: str, gender: str, cols: int = 0, rows: int = 0,

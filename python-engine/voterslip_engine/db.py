@@ -93,7 +93,6 @@ def init_db():
                 template_path TEXT DEFAULT '',
                 template_layout TEXT DEFAULT '{}',
                 election_date TEXT DEFAULT '',
-                html_template_id INTEGER DEFAULT 1,
                 election_title TEXT DEFAULT '',
                 area_name TEXT DEFAULT '',
                 party_line TEXT DEFAULT '',
@@ -104,13 +103,6 @@ def init_db():
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
 
-            CREATE TABLE IF NOT EXISTS html_templates (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                design_key INTEGER NOT NULL,
-                is_builtin INTEGER DEFAULT 1,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            );
 
             CREATE TABLE IF NOT EXISTS export_jobs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -137,13 +129,17 @@ def init_db():
                 conn.execute("ALTER TABLE voter_crops ADD COLUMN crop_geometry TEXT DEFAULT '{}'")
             if "manual_adjusted" not in crop_cols:
                 conn.execute("ALTER TABLE voter_crops ADD COLUMN manual_adjusted INTEGER DEFAULT 0")
+            # Remove the retired HTML Slip Template subsystem from upgraded databases.
+            conn.execute("DROP TABLE IF EXISTS html_templates")
             candidate_cols = [r[1] for r in conn.execute("PRAGMA table_info(candidates)").fetchall()]
+            if "html_template_id" in candidate_cols:
+                conn.execute("ALTER TABLE candidates DROP COLUMN html_template_id")
+                candidate_cols = [r[1] for r in conn.execute("PRAGMA table_info(candidates)").fetchall()]
             if "template_path" not in candidate_cols:
                 conn.execute("ALTER TABLE candidates ADD COLUMN template_path TEXT DEFAULT ''")
             if "template_layout" not in candidate_cols:
                 conn.execute("ALTER TABLE candidates ADD COLUMN template_layout TEXT DEFAULT '{}'")
             candidate_additions = {
-                "html_template_id": "INTEGER DEFAULT 1",
                 "election_title": "TEXT DEFAULT ''",
                 "area_name": "TEXT DEFAULT ''",
                 "party_line": "TEXT DEFAULT ''",
@@ -155,12 +151,6 @@ def init_db():
             for column, definition in candidate_additions.items():
                 if column not in candidate_cols:
                     conn.execute(f"ALTER TABLE candidates ADD COLUMN {column} {definition}")
-            conn.executemany(
-                "INSERT OR IGNORE INTO html_templates(id,name,design_key,is_builtin) VALUES(?,?,?,1)",
-                [(1, "মডার্ন সাইডবার", 1), (2, "ইলিগ্যান্ট ব্যানার", 2),
-                 (3, "মিনিমাল প্রিমিয়াম", 3), (4, "বোল্ড হিরো", 4),
-                 (5, "কম্প্যাক্ট প্রিন্ট প্রো", 5)],
-            )
             conn.execute('''CREATE INDEX IF NOT EXISTS idx_imports_geo
                 ON imports(district, upazila, union_name, ward, polling_center, voter_area, gender)''')
     finally:
