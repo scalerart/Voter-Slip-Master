@@ -86,3 +86,10 @@
 - Slip designer supports selecting all five data layers, moving them together, proportional group resize and horizontal-only stretch/shrink.
 - Increased shaped Bengali text artwork cache and release per-voter crop images immediately after PDF placement to reduce repeated rendering and peak memory.
 - Regression suite updated for Bengali long-date output.
+
+
+## v5.9.1 — 2026-12-27
+- Added Ctrl/Shift-click multi-selection for all five uploaded-slip data layers.
+- Added group selection bounds with eight mouse resize handles.
+- Added horizontal/vertical group stretch and group drag with canvas-bound clamping.
+- Preserved existing default geometry and saved template layout compatibility.

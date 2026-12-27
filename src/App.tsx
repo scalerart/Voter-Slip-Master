@@ -157,7 +157,7 @@ export default function App() {
   const designRef = useRef<HTMLDivElement>(null);
   const [selectedLayers, setSelectedLayers] = useState<TemplateLayer[]>([]);
   const dragRef = useRef<{ layers: TemplateLayer[]; boxes: Record<string, {x:number;y:number}>; startX: number; startY: number } | null>(null);
-  const resizeRef = useRef<{ layer: TemplateLayer; w: number; h: number; startX: number; startY: number } | null>(null);
+  const groupResizeRef = useRef<{ layers: TemplateLayer[]; initial: typeof DEFAULT_TEMPLATE_LAYOUT; bounds: {x:number;y:number;w:number;h:number}; startX:number; startY:number; handle:'nw'|'n'|'ne'|'e'|'se'|'s'|'sw'|'w' } | null>(null);
   useEffect(() => {
     let active = true;
     if (!templatePath) {
@@ -641,15 +641,26 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    const layers = selectedLayers.includes(layer) ? selectedLayers : [layer];
-    if (!selectedLayers.includes(layer)) setSelectedLayers([layer]);
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+    let layers = selectedLayers;
+    if (additive) {
+      layers = selectedLayers.includes(layer)
+        ? selectedLayers.filter(item => item !== layer)
+        : [...selectedLayers, layer];
+      setSelectedLayers(layers);
+      // Ctrl/Shift-click is a selection gesture; do not accidentally move the group.
+      if (!layers.includes(layer)) { dragRef.current = null; return; }
+    } else if (!selectedLayers.includes(layer)) {
+      layers = [layer];
+      setSelectedLayers(layers);
+    }
     const boxes: Record<string, {x:number;y:number}> = {};
     layers.forEach(key => { boxes[key] = { x: templateLayout[key].x, y: templateLayout[key].y }; });
-    dragRef.current = { layers, boxes, startX: event.clientX, startY: event.clientY };
+    dragRef.current = { layers: [...layers], boxes, startX: event.clientX, startY: event.clientY };
   };
   const handleDesignPointerMove = (event: React.PointerEvent) => {
     const drag = dragRef.current;
-    const resize = resizeRef.current;
+    const resize = groupResizeRef.current;
     const bounds = designRef.current?.getBoundingClientRect();
     if (!bounds || !bounds.width || !bounds.height) return;
     if (drag) {
@@ -657,31 +668,57 @@ export default function App() {
       const dy = (event.clientY - drag.startY) / bounds.height * 100;
       setTemplateLayout(prev => {
         const next = { ...prev };
+        const minX = Math.min(...drag.layers.map(key => drag.boxes[key].x));
+        const minY = Math.min(...drag.layers.map(key => drag.boxes[key].y));
+        const maxX = Math.max(...drag.layers.map(key => drag.boxes[key].x + prev[key].w));
+        const maxY = Math.max(...drag.layers.map(key => drag.boxes[key].y + prev[key].h));
+        const moveX = Math.max(-minX, Math.min(100 - maxX, dx));
+        const moveY = Math.max(-minY, Math.min(100 - maxY, dy));
         drag.layers.forEach(key => {
-          const box = prev[key], initial = drag.boxes[key];
-          next[key] = {
-            ...box,
-            x: Math.max(0, Math.min(100 - box.w, initial.x + dx)),
-            y: Math.max(0, Math.min(100 - box.h, initial.y + dy))
-          };
+          next[key] = { ...prev[key], x: drag.boxes[key].x + moveX, y: drag.boxes[key].y + moveY };
         });
         return next;
       });
     } else if (resize) {
-      const box = templateLayout[resize.layer];
-      const w = Math.max(1, Math.min(100 - box.x, resize.w + (event.clientX - resize.startX) / bounds.width * 100));
-      const h = Math.max(1, Math.min(100 - box.y, resize.h + (event.clientY - resize.startY) / bounds.height * 100));
-      setTemplateLayout(prev => ({ ...prev, [resize.layer]: { ...prev[resize.layer], w, h } }));
+      const dx = (event.clientX - resize.startX) / bounds.width * 100;
+      const dy = (event.clientY - resize.startY) / bounds.height * 100;
+      const b = resize.bounds;
+      let x = b.x, y = b.y, w = b.w, h = b.h;
+      if (resize.handle.includes('w')) { const right = b.x + b.w; x = Math.max(0, Math.min(right - 1, b.x + dx)); w = right - x; }
+      if (resize.handle.includes('e')) w = Math.max(1, Math.min(100 - b.x, b.w + dx));
+      if (resize.handle.includes('n')) { const bottom = b.y + b.h; y = Math.max(0, Math.min(bottom - 1, b.y + dy)); h = bottom - y; }
+      if (resize.handle.includes('s')) h = Math.max(1, Math.min(100 - b.y, b.h + dy));
+      const sx = w / Math.max(0.001, b.w), sy = h / Math.max(0.001, b.h);
+      setTemplateLayout(prev => {
+        const next = { ...prev };
+        resize.layers.forEach(key => {
+          const original = resize.initial[key];
+          next[key] = {
+            x: Math.max(0, Math.min(100 - original.w * sx, x + (original.x - b.x) * sx)),
+            y: Math.max(0, Math.min(100 - original.h * sy, y + (original.y - b.y) * sy)),
+            w: Math.max(0.5, Math.min(100, original.w * sx)),
+            h: Math.max(0.5, Math.min(100, original.h * sy))
+          };
+        });
+        return next;
+      });
     }
   };
-  const handleResizePointerDown = (event: React.PointerEvent, layer: TemplateLayer) => {
-    const box = templateLayout[layer];
+  const handleGroupResizePointerDown = (event: React.PointerEvent, handle: 'nw'|'n'|'ne'|'e'|'se'|'s'|'sw'|'w') => {
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    resizeRef.current = { layer, w: box.w, h: box.h, startX: event.clientX, startY: event.clientY };
+    const layers = [...selectedLayers];
+    if (!layers.length) return;
+    const xs = layers.map(key => templateLayout[key].x);
+    const ys = layers.map(key => templateLayout[key].y);
+    const rights = layers.map(key => templateLayout[key].x + templateLayout[key].w);
+    const bottoms = layers.map(key => templateLayout[key].y + templateLayout[key].h);
+    const box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...rights) - Math.min(...xs), h: Math.max(...bottoms) - Math.min(...ys) };
+    groupResizeRef.current = { layers, initial: { ...templateLayout }, bounds: box, startX: event.clientX, startY: event.clientY, handle };
+    dragRef.current = null;
   };
-  const handleDesignPointerUp = () => { dragRef.current = null; resizeRef.current = null; };
+  const handleDesignPointerUp = () => { dragRef.current = null; groupResizeRef.current = null; };
   const updateSelectedGeometry = (mode: 'scale' | 'horizontal', factor: number) => {
     const targets = selectedLayers.length ? selectedLayers : (Object.keys(DEFAULT_TEMPLATE_LAYOUT) as TemplateLayer[]);
     setSelectedLayers(targets);
@@ -703,6 +740,15 @@ export default function App() {
       return next;
     });
   };
+  const selectedGroupBounds = useMemo(() => {
+    if (!selectedLayers.length) return null;
+    const boxes = selectedLayers.map(key => templateLayout[key]);
+    const x = Math.min(...boxes.map(box => box.x));
+    const y = Math.min(...boxes.map(box => box.y));
+    const right = Math.max(...boxes.map(box => box.x + box.w));
+    const bottom = Math.max(...boxes.map(box => box.y + box.h));
+    return { x, y, w: right - x, h: bottom - y };
+  }, [selectedLayers, templateLayout]);
 
   return (
     <div className="app-shell flex h-screen overflow-hidden" data-theme={themeMode}>
@@ -713,7 +759,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.9.0</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.9.1</span>
               </div>
               <p className="text-xs">Polling & Batch Suite</p>
             </div>
@@ -1060,7 +1106,7 @@ export default function App() {
                 </div>
                 {templatePath && (
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 p-3">
-                    <span className="text-xs font-semibold text-slate-200">লেয়ার নির্বাচন: {selectedLayers.length}টি</span>
+                    <span className="text-xs font-semibold text-slate-200">মাউস দিয়ে নির্বাচন: {selectedLayers.length}টি · Ctrl/Shift + Click দিয়ে একাধিক নির্বাচন</span>
                     <button type="button" onClick={() => setSelectedLayers(Object.keys(DEFAULT_TEMPLATE_LAYOUT) as TemplateLayer[])} className="rounded-lg bg-emerald-600/20 px-3 py-2 text-xs text-emerald-200">সবগুলো নির্বাচন</button>
                     <button type="button" onClick={() => setSelectedLayers([])} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">নির্বাচন বাতিল</button>
                     <button type="button" onClick={() => updateSelectedGeometry('scale', 1.05)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">সব নির্বাচিত ৫% বড়</button>
@@ -1096,19 +1142,27 @@ export default function App() {
                           style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%` }}
                         >
                           {layer === 'voter' ? <span className="whitespace-pre-line">{"০০০১  নাম: ভোটারের নাম\nপিতা: ...  ঠিকানা: ..."}</span> : label}
-                          <button
-                            type="button"
-                            aria-label={tr('লেয়ার আকার ছোট-বড় করুন', 'Resize layer')}
-                            onPointerDown={event => handleResizePointerDown(event, layer)}
-                            className="absolute bottom-[-5px] right-[-5px] h-3 w-3 rounded-sm border border-white bg-sky-600 cursor-nwse-resize"
-                          />
                         </div>
                       );
                     })}
+                    {selectedGroupBounds && selectedLayers.length > 0 && (
+                      <div className="absolute z-30 border-2 border-amber-500 pointer-events-none" style={{ left: `${selectedGroupBounds.x}%`, top: `${selectedGroupBounds.y}%`, width: `${selectedGroupBounds.w}%`, height: `${selectedGroupBounds.h}%` }}>
+                        <div className="absolute -top-7 left-0 rounded bg-amber-500 px-2 py-1 text-[10px] font-bold text-slate-950 whitespace-nowrap">{selectedLayers.length}টি লেয়ার · Group Resize</div>
+                        {(['nw','n','ne','e','se','s','sw','w'] as const).map(handle => {
+                          const positions: Record<typeof handle, React.CSSProperties> = {
+                            nw: { left: -5, top: -5, cursor: 'nwse-resize' }, n: { left: '50%', top: -5, transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                            ne: { right: -5, top: -5, cursor: 'nesw-resize' }, e: { right: -5, top: '50%', transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                            se: { right: -5, bottom: -5, cursor: 'nwse-resize' }, s: { left: '50%', bottom: -5, transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                            sw: { left: -5, bottom: -5, cursor: 'nesw-resize' }, w: { left: -5, top: '50%', transform: 'translateY(-50%)', cursor: 'ew-resize' }
+                          };
+                          return <button key={handle} type="button" aria-label={`Group resize ${handle}`} onPointerDown={event => handleGroupResizePointerDown(event, handle)} className="absolute pointer-events-auto h-3 w-3 rounded-sm border-2 border-white bg-amber-600 shadow" style={positions[handle]} />;
+                        })}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="rounded-lg border border-dashed border-slate-700 px-4 py-8 text-center text-xs text-slate-500">
-                    স্লিপ ডিজাইন আপলোড করলে এখানে টেনে-সরানোর ডিজাইনার দেখা যাবে।
+                    স্লিপ ডিজাইন আপলোড করলে এখানে টেনে-সরানোর ডিজাইনার দেখা যাবে। Ctrl/Shift + Click দিয়ে একাধিক লেয়ার নির্বাচন করুন; চারপাশের Handle টেনে একসঙ্গে Resize করুন।
                   </div>
                 )}
                 {templatePath && (
