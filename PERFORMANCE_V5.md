@@ -68,3 +68,10 @@ The 111-page sample voter list (1,860 complete text-layer records) was run end-t
 
 Export now rasterizes each source page once and crops voter regions from that cached page image. This avoids the previous per-voter PyMuPDF render loop. Crop geometry is tightened using page-level pixel analysis so cell rules do not reappear in final slips. The values above are container measurements and must not be presented as a Windows-PC guarantee.
 
+
+
+## v5.9.4 final sample run (2026-12-27)
+- 869-voter PDF import: 2.19 s; all 869 serials verified.
+- 1,860-voter PDF import: 4.27 s; all 1,860 serials verified.
+- 1,860-voter PDF export: 3.39 s; 310 pages at 6 slips/page, 100 DPI, 24.51 MiB.
+- These timings are reference measurements in the current Linux container, not a universal SLA.

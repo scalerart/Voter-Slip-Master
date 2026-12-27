@@ -1,7 +1,7 @@
 {
   "name": "voterslip-pro",
-  "version": "5.9.2",
-  "description": "VoterSlip Pro v5.9.2 — fixed 12pt typography and ordered voter slip layout",
+  "version": "5.9.4",
+  "description": "VoterSlip Pro v5.9.4 — PDF cache cleanup fix and import/export performance improvements",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",

@@ -371,6 +371,12 @@ def generate_slips_pdf(
         fd, temp_path = tempfile.mkstemp(prefix=".voterslip-", suffix=".tmp.pdf", dir=os.path.dirname(os.path.abspath(output_path)))
         os.close(fd)
         asset_temp_dir = None
+        # Initialize every resource referenced by finally BEFORE entering try.
+        # If Canvas construction or metadata rendering fails, cleanup must never
+        # mask the original exception with UnboundLocalError.
+        cached_page_no = None
+        cached_page_image = None
+        cached_page_pix = None
         try:
             c = canvas.Canvas(temp_path, pagesize=(page_w, page_h), pageCompression=1, invariant=1)
             asset_temp_dir = tempfile.TemporaryDirectory(prefix=".voterslip-assets-", dir=os.path.dirname(os.path.abspath(output_path)))
@@ -408,9 +414,6 @@ def generate_slips_pdf(
             quality_dpi = int(quality_dpi)
             if quality_dpi not in {75, 100, 150, 200, 300}:
                 raise ValueError("PDF মান 75, 100, 150, 200 অথবা 300 DPI হতে হবে")
-            cached_page_no = None
-            cached_page_image = None
-            cached_page_pix = None
             for idx, row in enumerate(crops_cursor):
                 voter_serial = str(row["original_serial"] or "") if metadata_mode else ""
                 if metadata_mode:
@@ -572,13 +575,25 @@ def generate_slips_pdf(
                 pass
             raise
         finally:
+            # Cleanup is best-effort and must never replace the actual PDF error.
+            # Close the Pillow view before releasing the MuPDF pixmap buffer.
             if asset_temp_dir is not None:
-                asset_temp_dir.cleanup()
+                try:
+                    asset_temp_dir.cleanup()
+                except Exception:
+                    pass
             if cached_page_image is not None:
-                cached_page_image.close()
+                try:
+                    cached_page_image.close()
+                except Exception:
+                    pass
+                cached_page_image = None
             cached_page_pix = None
             if source_doc is not None:
-                source_doc.close()
+                try:
+                    source_doc.close()
+                except Exception:
+                    pass
         elapsed = round(time.perf_counter() - t0, 2)
         return {
             "output_path": output_path,

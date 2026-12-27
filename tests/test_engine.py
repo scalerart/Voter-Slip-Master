@@ -385,6 +385,33 @@ class EngineValidationTests(unittest.TestCase):
         self.assertEqual((grid.cols, grid.rows), (2, 2))
         self.assertAlmostEqual(grid.cell_w / grid.cell_h, 1.5, delta=0.1)
 
+    def test_generate_cleanup_does_not_mask_canvas_initialization_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            template_path = os.path.join(directory, "template.png")
+            Image.new("RGB", (100, 60), "white").save(template_path)
+            conn = sqlite3.connect(":memory:")
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE imports (id INTEGER, ward TEXT, voter_area TEXT, polling_center TEXT, source_path TEXT);
+                CREATE TABLE candidates (
+                    id INTEGER, name TEXT, photo_path TEXT, symbol_path TEXT, position TEXT,
+                    symbol_name TEXT, template_path TEXT, template_layout TEXT, election_date TEXT
+                );
+                CREATE TABLE voter_crops (import_id INTEGER, slot_index INTEGER, image_path TEXT);
+            """)
+            conn.execute("INSERT INTO imports VALUES (1, '১', 'এলাকা', 'কেন্দ্র', '')")
+            conn.execute(
+                "INSERT INTO candidates VALUES (1, 'প্রার্থী', '', '', '', '', ?, '{}', '2027-01-17')",
+                (template_path,),
+            )
+            conn.execute("INSERT INTO voter_crops VALUES (1, 1, '')")
+            from reportlab.pdfgen import canvas as reportlab_canvas
+            with patch("voterslip_engine.generate.get_conn", return_value=conn), \
+                    patch.object(reportlab_canvas, "Canvas", side_effect=RuntimeError("canvas init failure")):
+                with self.assertRaisesRegex(RuntimeError, "canvas init failure"):
+                    generate_slips_pdf(1, 1, os.path.join(directory, "failure.pdf"))
+            conn.close()
+
     def test_template_generation_uses_landscape_page_and_overlays(self):
         with tempfile.TemporaryDirectory() as directory:
             template_path = os.path.join(directory, "template.png")

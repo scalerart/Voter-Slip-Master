@@ -101,3 +101,8 @@
 - Enforces strict 12pt for uploaded-template metadata and surfaces insufficient text-box geometry instead of shrinking text.
 - Sets the designer and live preview metadata typography to 12pt.
 - Speeds up PDF output by reusing pre-rendered metadata assets, file-backed XObjects, and direct DCTDecode JPEG streams (ASCII85 disabled).
+
+## 5.9.4 — 2026-12-27
+- Fixed PDF export cleanup UnboundLocalError by initializing cached page resources before try/finally.
+- Cleanup errors no longer mask the original export failure.
+- Added regression coverage and documented real sample-PDF import/export benchmarks.
