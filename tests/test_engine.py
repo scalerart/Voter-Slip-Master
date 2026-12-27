@@ -134,6 +134,34 @@ class EngineValidationTests(unittest.TestCase):
         reader = _bengali_image_reader("দল পল্লী বুদ্ধি", 12, 400, 80, "left", True)
         self.assertIsNotNone(reader)
 
+    def test_metadata_text_is_left_aligned_with_safe_inner_gutter(self):
+        from voterslip_engine.generate import METADATA_TEXT_PADDING_X_PT
+        reader = _bengali_image_reader("ওয়ার্ড নং: ৭", 12, 1200, 108, "left", True)
+        image = reader._image.convert("RGBA")
+        bounds = image.getchannel("A").getbbox()
+        self.assertIsNotNone(bounds)
+        # A short label must start near the left edge, not centered in the box.
+        self.assertLess(bounds[0], 60)
+        self.assertGreaterEqual(METADATA_TEXT_PADDING_X_PT, 2.5)
+
+    def test_long_bengali_metadata_wraps_without_touching_box_edges(self):
+        samples = (
+            "ভোট কেন্দ্র: চরপাতা সরকারি প্রাথমিক বিদ্যালয়, উত্তর চরপাতা, রায়পুর, লক্ষ্মীপুর",
+            "ভোটার এলাকা: চর বগা, পূর্ব চর বগা, পশ্চিম চর বগা, বাজার এলাকা",
+            "ভোট গ্রহণের তারিখ: ১৭ জানুয়ারি ২০২৭",
+        )
+        for value in samples:
+            reader = _bengali_image_reader(value, 12, 500, 108, "left", True)
+            image = reader._image.convert("RGBA")
+            bounds = image.getchannel("A").getbbox()
+            self.assertIsNotNone(bounds)
+            left, top, right, bottom = bounds
+            self.assertGreaterEqual(left, 0)
+            self.assertGreaterEqual(top, 0)
+            self.assertLess(right, image.width)
+            self.assertLess(bottom, image.height)
+            self.assertLess(left, 40, "Text should remain left-aligned")
+
     def test_bengali_metadata_box_auto_fits_long_values(self):
         for value in (
             "ভোট কেন্দ্র: চরবগা সরকারি প্রাথমিক বিদ্যালয় ও উচ্চ মাধ্যমিক পরীক্ষাকেন্দ্র",
@@ -202,7 +230,7 @@ class EngineValidationTests(unittest.TestCase):
         self.assertLessEqual(area["y"] + area["h"], date["y"])
         self.assertEqual(date["y"], ward["y"])
         self.assertEqual(date["h"], ward["h"])
-        self.assertLess(date["x"], ward["x"])
+        self.assertLess(date["x"] + date["w"], ward["x"])
         self.assertLessEqual(max(date["y"] + date["h"], ward["y"] + ward["h"]), voter["y"])
 
     def test_legacy_default_layout_migrates_to_new_order_but_custom_layout_is_preserved(self):

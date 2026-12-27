@@ -1,7 +1,7 @@
 {
   "name": "voterslip-pro",
-  "version": "5.9.7",
-  "description": "VoterSlip Pro v5.9.7 — fixed-box Bengali auto-fit text",
+  "version": "5.9.8",
+  "description": "VoterSlip Pro v5.9.8 — left-aligned, padded Bengali metadata text",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",

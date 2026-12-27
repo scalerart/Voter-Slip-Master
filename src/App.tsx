@@ -1141,7 +1141,7 @@ export default function App() {
                         <div
                           key={layer}
                           onPointerDown={event => handleDesignPointerDown(event, layer)}
-                          className={`absolute flex items-center justify-center overflow-hidden border-2 border-dashed text-center text-[clamp(7px,1.3vw,13px)] leading-tight cursor-move ${
+                          className={`absolute flex items-start justify-start overflow-hidden border-2 border-dashed text-left px-1 py-0.5 text-[clamp(7px,1.3vw,13px)] leading-tight cursor-move ${
                             selectedLayers.includes(layer) ? 'border-amber-500 bg-amber-100/90 text-slate-950 ring-2 ring-amber-400' : (layer === 'voter' ? 'border-sky-500 bg-white/80 text-slate-900' : 'border-emerald-600 bg-white/85 text-emerald-950')
                           }`}
                           style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: 'min(12pt, 1.5vw)' }}
@@ -1331,7 +1331,7 @@ export default function App() {
                       ] as [TemplateLayer, string][]).map(([layer, text]) => {
                         const box = selectedTemplateLayout[layer];
                         return (
-                          <div key={layer} className={`absolute overflow-hidden border border-dashed border-emerald-600 bg-white/80 leading-tight text-slate-900 ${layer === 'voter' ? 'whitespace-pre-line' : ''}`} style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: 'min(12pt, 1.5vw)' }}>
+                          <div key={layer} className={`absolute overflow-hidden border border-dashed border-emerald-600 bg-white/80 leading-tight text-left text-slate-900 px-1 py-0.5 ${layer === 'voter' ? 'whitespace-pre-line' : ''}`} style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: 'min(12pt, 1.5vw)' }}>
                             {text}
                           </div>
                         );
@@ -1345,7 +1345,7 @@ export default function App() {
                       <div className="border-t border-slate-200 mt-2 pt-1 text-[9px]">{selectedImpObj ? `${selectedImpObj.district} / ${selectedImpObj.upazila} / ${selectedImpObj.union_name} · ওয়ার্ড ${selectedImpObj.ward}` : 'জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড'}</div>
                       <div className="text-[9px]">ভোট কেন্দ্র: {centerOverride || '—'}</div>
                       <div className="text-[9px]">ভোটার এলাকা: {areaOverride || '—'}</div>
-                      <div className="text-[9px]">ভোট গ্রহণের তারিখ: {selectedCandObj?.election_date ? formatBengaliDate(selectedCandObj.election_date) : '—'}　|　ওয়ার্ড নং: {wardOverride || '—'}</div>
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 text-[9px] text-left"><div className="min-w-0">ভোট গ্রহণের তারিখ: {selectedCandObj?.election_date ? formatBengaliDate(selectedCandObj.election_date) : '—'}</div><div className="whitespace-nowrap">ওয়ার্ড নং: {wardOverride || '—'}</div></div>
                       <div className="mt-2 border border-dashed border-slate-400 p-2 text-[9px]">মূল ভোটার তথ্যের ক্রপ এই অংশে থাকবে</div>
                     </div>
                   )}

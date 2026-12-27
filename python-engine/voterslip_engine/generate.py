@@ -42,6 +42,10 @@ LEGACY_DEFAULT_TEMPLATE_LAYOUT = {
     "date": {"x": 1, "y": 43, "w": 66, "h": 5},
 }
 METADATA_FONT_SIZE_PT = 12.0
+METADATA_MIN_FONT_SIZE_PT = 6.0
+METADATA_TEXT_PADDING_X_PT = 2.5
+METADATA_TEXT_PADDING_Y_PT = 1.25
+METADATA_LINE_HEIGHT = 1.18
 
 
 def _normalize_pdf_text(value):
@@ -197,7 +201,7 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
     point_width = max(1.0, px_width / scale)
     point_height = max(1.0, px_height / scale)
     max_font_size = float(font_size)
-    min_font_size = min(max_font_size, 8.0)
+    min_font_size = min(max_font_size, METADATA_MIN_FONT_SIZE_PT)
     font_name = "NotoSansBengali"
     font_file = os.path.basename(font_path)
     white_space = "normal" if wrap else "nowrap"
@@ -206,9 +210,11 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
         return (
             f"@font-face {{ font-family: '{font_name}'; src: url('{font_file}'); }}"
             f"body {{ font-family: '{font_name}'; font-size: {size:.3f}pt; "
-            f"line-height: 1.0; color: #000; margin: 0; padding: 0; "
+            f"line-height: {METADATA_LINE_HEIGHT:.2f}; color: #000; "
+            f"margin: 0; box-sizing: border-box; "
+            f"padding: {METADATA_TEXT_PADDING_Y_PT:.2f}pt {METADATA_TEXT_PADDING_X_PT:.2f}pt; "
             f"text-align: {'left' if align == 'left' else 'center'}; "
-            f"white-space: {white_space}; }}"
+            f"white-space: {white_space}; overflow-wrap: anywhere; word-break: break-word; }}"
         )
 
     def _measure(document, size):
@@ -485,14 +491,16 @@ def generate_slips_pdf(
                     px_height = max(1, int(round(box_height * 4)))
                     reader = _bengali_image_reader(
                         value, METADATA_FONT_SIZE_PT, px_width, px_height,
-                        "center", True, selected_font_path
+                        "left", True, selected_font_path
                     )
                     asset_path = os.path.join(asset_temp_dir.name, f"metadata-{key}.png")
                     reader._image.save(asset_path, format="PNG", optimize=False)
                     metadata_asset_paths[key] = asset_path
                     asset_width_px, asset_height_px = reader.getSize()
-                    metadata_asset_heights[key] = asset_height_px / 4.0
-                    required_heights[key] = asset_height_px / 4.0
+                    # The raster is exactly the assigned box size; use the full
+                    # fixed box and let its internal padding preserve glyph edges.
+                    metadata_asset_heights[key] = box_height
+                    required_heights[key] = box_height
                 metadata_layout = _fit_metadata_layout(
                     template_layout, required_heights, grid.cell_h
                 )
@@ -571,8 +579,11 @@ def generate_slips_pdf(
                     c.setFillColorRGB(0, 0, 0)
                     for key in ("center", "area", "date", "ward"):
                         text_x, text_y, text_w, text_h = boxes[key]
-                        natural_h = metadata_asset_heights[key]
-                        draw_y = text_y + (text_h - natural_h) / 2.0
+                        # Render into the full assigned rectangle. Text itself is
+                        # padded/wrapped inside the raster; never crop its top/bottom
+                        # by vertically centering a measured line-height.
+                        natural_h = text_h
+                        draw_y = text_y
                         c.saveState()
                         try:
                             clip = c.beginPath()
