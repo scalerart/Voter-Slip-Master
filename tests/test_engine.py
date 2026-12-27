@@ -192,25 +192,39 @@ class EngineValidationTests(unittest.TestCase):
         self.assertLess(huge.a, normal.a)
         self.assertLessEqual((10000 * huge.a) ** 2, 16_000_000)
 
-    def test_default_polling_center_box_has_extra_height_for_long_wrapped_text(self):
+    def test_default_layout_order_is_center_area_date_ward_voter(self):
         from voterslip_engine.generate import DEFAULT_TEMPLATE_LAYOUT
-        center = DEFAULT_TEMPLATE_LAYOUT["center"]
-        area = DEFAULT_TEMPLATE_LAYOUT["area"]
-        self.assertGreaterEqual(center["h"], 9)
+        center, area = DEFAULT_TEMPLATE_LAYOUT["center"], DEFAULT_TEMPLATE_LAYOUT["area"]
+        date, ward, voter = (DEFAULT_TEMPLATE_LAYOUT[k] for k in ("date", "ward", "voter"))
         self.assertLessEqual(center["y"] + center["h"], area["y"])
+        self.assertLessEqual(area["y"] + area["h"], date["y"])
+        self.assertEqual(date["y"], ward["y"])
+        self.assertEqual(date["h"], ward["h"])
+        self.assertLess(date["x"], ward["x"])
+        self.assertLessEqual(max(date["y"] + date["h"], ward["y"] + ward["h"]), voter["y"])
 
-    def test_default_polling_center_box_has_extra_height_for_long_wrapped_text(self):
-        from voterslip_engine.generate import DEFAULT_TEMPLATE_LAYOUT
-        center = DEFAULT_TEMPLATE_LAYOUT["center"]
-        area = DEFAULT_TEMPLATE_LAYOUT["area"]
-        self.assertGreaterEqual(center["h"], 9)
-        self.assertLessEqual(center["y"] + center["h"], area["y"])
+    def test_legacy_default_layout_migrates_to_new_order_but_custom_layout_is_preserved(self):
+        from voterslip_engine.generate import _normalize_template_layout, DEFAULT_TEMPLATE_LAYOUT
+        legacy = {
+            "voter": {"x": 0, "y": 64, "w": 68, "h": 32},
+            "center": {"x": 1, "y": 47, "w": 66, "h": 9},
+            "area": {"x": 1, "y": 57, "w": 42, "h": 6},
+            "ward": {"x": 43, "y": 57, "w": 24, "h": 6},
+            "date": {"x": 1, "y": 43, "w": 66, "h": 5},
+        }
+        self.assertEqual(_normalize_template_layout(legacy), DEFAULT_TEMPLATE_LAYOUT)
+        custom = {**legacy, "center": {"x": 5, "y": 10, "w": 90, "h": 12}}
+        self.assertEqual(_normalize_template_layout(custom)["center"]["y"], 10)
 
-    def test_legacy_polling_center_box_is_expanded_without_moving_its_bottom_edge(self):
-        from voterslip_engine.generate import _normalize_template_layout
-        normalized = _normalize_template_layout({"center": {"x": 1, "y": 49, "w": 66, "h": 7}})
-        self.assertEqual(normalized["center"]["h"], 9)
-        self.assertEqual(normalized["center"]["y"], 47)
+    def test_metadata_font_size_is_fixed_at_12pt(self):
+        from voterslip_engine.generate import METADATA_FONT_SIZE_PT
+        self.assertEqual(METADATA_FONT_SIZE_PT, 12.0)
+        reader = _bengali_image_reader("ভোট কেন্দ্র: পরীক্ষামূলক বিদ্যালয়", 12, 1200, 100, "left", True)
+        self.assertIsNotNone(reader)
+
+    def test_fixed_12pt_metadata_does_not_silently_shrink_into_tiny_box(self):
+        with self.assertRaises(ValueError):
+            _bengali_image_reader("ভোট কেন্দ্র", 12, 200, 24, "left", True)
 
     def test_template_layout_clamps_boxes_inside_slip(self):
         layout = _normalize_template_layout({

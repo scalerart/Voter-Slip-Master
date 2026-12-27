@@ -22,6 +22,13 @@ declare global {
 }
 
 const DEFAULT_TEMPLATE_LAYOUT = {
+  center: { x: 1, y: 43, w: 98, h: 9 },
+  area: { x: 1, y: 53, w: 98, h: 9 },
+  date: { x: 1, y: 63, w: 72, h: 9 },
+  ward: { x: 74, y: 63, w: 25, h: 9 },
+  voter: { x: 1, y: 74, w: 98, h: 24 }
+};
+const LEGACY_DEFAULT_TEMPLATE_LAYOUT = {
   voter: { x: 0, y: 64, w: 68, h: 32 },
   center: { x: 1, y: 47, w: 66, h: 9 },
   area: { x: 1, y: 57, w: 42, h: 6 },
@@ -29,17 +36,15 @@ const DEFAULT_TEMPLATE_LAYOUT = {
   date: { x: 1, y: 43, w: 66, h: 5 }
 };
 const mergeTemplateLayout = (saved: any) => {
-  const merged = Object.fromEntries(
+  const isLegacyDefault = !!saved && (Object.keys(LEGACY_DEFAULT_TEMPLATE_LAYOUT) as (keyof typeof LEGACY_DEFAULT_TEMPLATE_LAYOUT)[]).every(key =>
+    (['x', 'y', 'w', 'h'] as const).every(field => Math.abs(Number(saved?.[key]?.[field] ?? LEGACY_DEFAULT_TEMPLATE_LAYOUT[key][field]) - LEGACY_DEFAULT_TEMPLATE_LAYOUT[key][field]) < 0.01)
+  );
+  const source = !saved || Object.keys(saved).length === 0 || isLegacyDefault ? DEFAULT_TEMPLATE_LAYOUT : saved;
+  return Object.fromEntries(
     Object.entries(DEFAULT_TEMPLATE_LAYOUT).map(([key, fallback]) => [
-      key, { ...fallback, ...(saved?.[key] || {}) }
+      key, { ...fallback, ...(source?.[key] || {}) }
     ])
   ) as typeof DEFAULT_TEMPLATE_LAYOUT;
-  if (merged.center.h < 9) {
-    const delta = 9 - merged.center.h;
-    merged.center.y = Math.max(0, merged.center.y - delta);
-    merged.center.h = 9;
-  }
-  return merged;
 };
 type TemplateLayer = keyof typeof DEFAULT_TEMPLATE_LAYOUT;
 
@@ -759,7 +764,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.9.1</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.9.2</span>
               </div>
               <p className="text-xs">Polling & Batch Suite</p>
             </div>
@@ -1125,11 +1130,11 @@ export default function App() {
                     onPointerCancel={handleDesignPointerUp}
                   >
                     {([
-                      ['voter', 'ভোটার তথ্য'],
                       ['center', 'ভোট কেন্দ্র'],
                       ['area', 'ভোটার এলাকা'],
+                      ['date', 'ভোট গ্রহণের তারিখ'],
                       ['ward', 'ওয়ার্ড নং'],
-                      ['date', 'ভোট গ্রহণের তারিখ']
+                      ['voter', 'ভোটার তথ্য']
                     ] as [TemplateLayer, string][]).map(([layer, label]) => {
                       const box = templateLayout[layer];
                       return (
@@ -1139,7 +1144,7 @@ export default function App() {
                           className={`absolute flex items-center justify-center overflow-hidden border-2 border-dashed text-center text-[clamp(7px,1.3vw,13px)] leading-tight cursor-move ${
                             selectedLayers.includes(layer) ? 'border-amber-500 bg-amber-100/90 text-slate-950 ring-2 ring-amber-400' : (layer === 'voter' ? 'border-sky-500 bg-white/80 text-slate-900' : 'border-emerald-600 bg-white/85 text-emerald-950')
                           }`}
-                          style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%` }}
+                          style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: '12pt' }}
                         >
                           {layer === 'voter' ? <span className="whitespace-pre-line">{"০০০১  নাম: ভোটারের নাম\nপিতা: ...  ঠিকানা: ..."}</span> : label}
                         </div>
@@ -1168,11 +1173,11 @@ export default function App() {
                 {templatePath && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {([
-                      ['voter', tr('ভোটার তথ্য', 'Voter information')],
                       ['center', tr('ভোট কেন্দ্র', 'Polling centre')],
                       ['area', tr('ভোটার এলাকা', 'Voter area')],
+                      ['date', tr('ভোট গ্রহণের তারিখ', 'Election date')],
                       ['ward', tr('ওয়ার্ড নং', 'Ward no')],
-                      ['date', tr('ভোট গ্রহণের তারিখ', 'Election date')]
+                      ['voter', tr('ভোটার তথ্য', 'Voter information')]
                     ] as [TemplateLayer, string][]).map(([layer, label]) => {
                       const box = templateLayout[layer];
                       const update = (field: 'w' | 'h', value: number) => setTemplateLayout(prev => ({
@@ -1318,15 +1323,15 @@ export default function App() {
                       }}
                     >
                       {([
-                        ['voter', '০০০১  নাম: ভোটারের নাম\nপিতা: ...'],
                         ['center', `ভোট কেন্দ্র: ${centerOverride || '—'}`],
                         ['area', `ভোটার এলাকা: ${areaOverride || '—'}`],
+                        ['date', `ভোট গ্রহণের তারিখ: ${formatBengaliDate(selectedCandObj?.election_date || '') || '—'}`],
                         ['ward', `ওয়ার্ড নং: ${wardOverride || '—'}`],
-                        ['date', `ভোট গ্রহণের তারিখ: ${formatBengaliDate(selectedCandObj?.election_date || '') || '—'}`]
+                        ['voter', '০০০১  নাম: ভোটারের নাম\nপিতা: ...']
                       ] as [TemplateLayer, string][]).map(([layer, text]) => {
                         const box = selectedTemplateLayout[layer];
                         return (
-                          <div key={layer} className={`absolute overflow-hidden border border-dashed border-emerald-600 bg-white/80 text-[clamp(5px,0.8vw,9px)] leading-tight text-slate-900 ${layer === 'voter' ? 'whitespace-pre-line' : ''}`} style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%` }}>
+                          <div key={layer} className={`absolute overflow-hidden border border-dashed border-emerald-600 bg-white/80 leading-tight text-slate-900 ${layer === 'voter' ? 'whitespace-pre-line' : ''}`} style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: '12pt' }}>
                             {text}
                           </div>
                         );
@@ -1338,8 +1343,9 @@ export default function App() {
                       <div className="font-bold text-sm mt-2">{selectedCandObj?.name || 'প্রার্থীর নাম'}</div>
                       <div className="text-[10px]">{selectedCandObj?.position || 'পদবী'} · {selectedCandObj?.symbol_name || 'নির্বাচনী প্রতীক'}</div>
                       <div className="border-t border-slate-200 mt-2 pt-1 text-[9px]">{selectedImpObj ? `${selectedImpObj.district} / ${selectedImpObj.upazila} / ${selectedImpObj.union_name} · ওয়ার্ড ${selectedImpObj.ward}` : 'জেলা / উপজেলা / ইউনিয়ন / ওয়ার্ড'}</div>
-                      <div className="text-[9px]">{centerOverride || 'ভোট কেন্দ্র'} · {areaOverride || 'ভোটার এলাকা'}</div>
-                      <div className="text-[9px]">{wardOverride ? `ওয়ার্ড নং: ${wardOverride}` : 'ওয়ার্ড নং'} · {selectedCandObj?.election_date ? `ভোট গ্রহণের তারিখ: ${formatBengaliDate(selectedCandObj.election_date)}` : 'ভোট গ্রহণের তারিখ'}</div>
+                      <div className="text-[9px]">ভোট কেন্দ্র: {centerOverride || '—'}</div>
+                      <div className="text-[9px]">ভোটার এলাকা: {areaOverride || '—'}</div>
+                      <div className="text-[9px]">ভোট গ্রহণের তারিখ: {selectedCandObj?.election_date ? formatBengaliDate(selectedCandObj.election_date) : '—'}　|　ওয়ার্ড নং: {wardOverride || '—'}</div>
                       <div className="mt-2 border border-dashed border-slate-400 p-2 text-[9px]">মূল ভোটার তথ্যের ক্রপ এই অংশে থাকবে</div>
                     </div>
                   )}

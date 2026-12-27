@@ -9,6 +9,11 @@ from functools import lru_cache
 from PIL import Image
 import fitz
 from reportlab.pdfgen import canvas
+from reportlab import rl_config
+
+# Avoid ASCII85 wrapping of already-compressed JPEG streams. It is lossless but
+# CPU-heavy; direct DCTDecode streams are valid PDF and materially faster/smaller.
+rl_config.useA85 = 0
 from reportlab.lib.pagesizes import A4, legal, letter
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
@@ -19,13 +24,24 @@ from .layout import compute_cut_stack_print_indices
 
 PAGE_SIZES = {"A4": A4, "LEGAL": legal, "LETTER": letter}
 MAX_RENDER_PIXELS = 16_000_000
+# Top-to-bottom default order: centre, area, date+ward row, voter record.
+# Metadata boxes are sized to preserve an actual 12pt font even on dense 10-up pages.
 DEFAULT_TEMPLATE_LAYOUT = {
+    # The first ~42% is reserved for the candidate/header artwork in the supplied slip.
+    "center": {"x": 1, "y": 43, "w": 98, "h": 9},
+    "area": {"x": 1, "y": 53, "w": 98, "h": 9},
+    "date": {"x": 1, "y": 63, "w": 72, "h": 9},
+    "ward": {"x": 74, "y": 63, "w": 25, "h": 9},
+    "voter": {"x": 1, "y": 74, "w": 98, "h": 24},
+}
+LEGACY_DEFAULT_TEMPLATE_LAYOUT = {
     "voter": {"x": 0, "y": 64, "w": 68, "h": 32},
     "center": {"x": 1, "y": 47, "w": 66, "h": 9},
     "area": {"x": 1, "y": 57, "w": 42, "h": 6},
     "ward": {"x": 43, "y": 57, "w": 24, "h": 6},
     "date": {"x": 1, "y": 43, "w": 66, "h": 5},
 }
+METADATA_FONT_SIZE_PT = 12.0
 
 
 def _normalize_pdf_text(value):
@@ -58,6 +74,19 @@ def _normalize_template_layout(value):
         supplied = {}
     if not isinstance(supplied, dict):
         supplied = {}
+    # Migrate only untouched legacy defaults; retain genuinely customized layouts.
+    def _is_legacy_default():
+        try:
+            return all(
+                isinstance(supplied.get(key), dict)
+                and all(abs(float(supplied[key].get(field, default[field])) - default[field]) < 0.01
+                        for field in ("x", "y", "w", "h"))
+                for key, default in LEGACY_DEFAULT_TEMPLATE_LAYOUT.items()
+            )
+        except (TypeError, ValueError):
+            return False
+    if not supplied or _is_legacy_default():
+        supplied = DEFAULT_TEMPLATE_LAYOUT
     result = {}
     for key, default in DEFAULT_TEMPLATE_LAYOUT.items():
         item = supplied.get(key, {})
@@ -74,13 +103,6 @@ def _normalize_template_layout(value):
         box["x"] = max(0.0, min(100.0 - box["w"], box["x"]))
         box["y"] = max(0.0, min(100.0 - box["h"], box["y"]))
         result[key] = box
-    # Legacy candidate layouts used a 7% polling-center box. Expand it upward
-    # while keeping its lower edge stable so long school/center names do not clip.
-    center = result["center"]
-    if center["h"] < 9.0:
-        delta = 9.0 - center["h"]
-        center["y"] = max(0.0, center["y"] - delta)
-        center["h"] = 9.0
     return result
 
 def _load_bangla_font():
@@ -129,7 +151,7 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
     scale = 4
     point_width = max(1.0, px_width / scale)
     point_height = max(1.0, px_height / scale)
-    start_size = max(3.0, min(float(font_size), point_height * 0.68))
+    start_size = float(font_size)
     font_name = "NotoSansBengali"
     font_file = os.path.basename(font_path)
     white_space = "normal" if wrap else "nowrap"
@@ -137,7 +159,7 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
         f"@font-face {{ font-family: '{font_name}'; "
         f"src: url('{font_file}'); }}"
         f"body {{ font-family: '{font_name}'; font-size: {start_size:.3f}pt; "
-        f"line-height: 1.2; color: #000; margin: 0; padding: 0; "
+        f"line-height: 1.0; color: #000; margin: 0; padding: 0; "
         f"text-align: {'left' if align == 'left' else 'center'}; "
         f"white-space: {white_space}; }}"
     )
@@ -149,7 +171,7 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
             f"<body>{html.escape(text)}</body>",
             css=css,
             archive=fitz.Archive(os.path.dirname(font_path)),
-            scale_low=0,
+            scale_low=1.0 if abs(float(font_size) - METADATA_FONT_SIZE_PT) < 0.001 else 0.0,
         )
         if spare_height < 0:
             raise ValueError("টেমপ্লেটের Text Box-এ সম্পূর্ণ বাংলা লেখা ধরানো যাচ্ছে না")
@@ -189,10 +211,22 @@ def _draw_bengali_image(c, x: float, y: float, width: float, height: float,
 def _draw_fitted_text(c, x: float, y: float, width: float, height: float,
                       text: str, max_font: float = 18.0, align: str = "left",
                       wrap: bool = True, font_path: str | None = None):
+    """Legacy auto-fit helper for the built-in (non-uploaded-template) slip."""
     if width <= 0 or height <= 0:
         return
     font_size = max(3.0, min(float(max_font), height * 0.68))
-    _draw_bengali_image(c, x, y, width, height, text, font_size, align, wrap=wrap, font_path=font_path)
+    _draw_bengali_image(c, x, y, width, height, text, font_size,
+                        align, wrap=wrap, font_path=font_path)
+
+
+def _draw_fixed_metadata_text(c, x: float, y: float, width: float, height: float,
+                              text: str, align: str = "left",
+                              font_path: str | None = None):
+    """Uploaded-template metadata is always 12pt; never shrink to fit."""
+    if width <= 0 or height <= 0:
+        return
+    _draw_bengali_image(c, x, y, width, height, text, METADATA_FONT_SIZE_PT,
+                        align, wrap=True, font_path=font_path)
 
 def _draw_text(c, x: float, y: float, text: str, font_path: str | None = None):
     size = float(getattr(c, "_fontSize", 10.0) or 10.0)
@@ -291,10 +325,14 @@ def generate_slips_pdf(
         )
         if template_path and not os.path.isfile(template_path):
             raise FileNotFoundError(f"স্লিপ টেমপ্লেট ফাইল পাওয়া যায়নি: {template_path}")
-        template_reader = ImageReader(template_path) if template_path else None
+        # Use stable file paths for repeated static assets. ReportLab hashes every
+        # ImageReader's full pixel buffer on every draw; path-based XObjects are cached
+        # by filename and avoid repeatedly hashing the same template/photo/symbol.
+        template_reader = template_path if template_path else None
         template_aspect = None
         if template_reader:
-            template_width, template_height = template_reader.getSize()
+            with Image.open(template_path) as template_image:
+                template_width, template_height = template_image.size
             template_aspect = template_width / template_height
         orientation = str(orientation or "auto").lower()
         if orientation == "portrait":
@@ -324,16 +362,18 @@ def generate_slips_pdf(
             raise FileNotFoundError(f"প্রার্থীর ছবির ফাইল পাওয়া যায়নি: {photo_path}")
         if symbol_path and not os.path.isfile(symbol_path):
             raise FileNotFoundError(f"প্রতীকের ছবির ফাইল পাওয়া যায়নি: {symbol_path}")
-        photo_reader = ImageReader(photo_path) if photo_path else None
-        symbol_reader = ImageReader(symbol_path) if symbol_path else None
+        photo_reader = photo_path if photo_path else None
+        symbol_reader = symbol_path if symbol_path else None
 
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         # Write to a temporary file first so an interrupted job cannot leave a
         # seemingly-complete PDF at the final destination.
         fd, temp_path = tempfile.mkstemp(prefix=".voterslip-", suffix=".tmp.pdf", dir=os.path.dirname(os.path.abspath(output_path)))
         os.close(fd)
+        asset_temp_dir = None
         try:
             c = canvas.Canvas(temp_path, pagesize=(page_w, page_h), pageCompression=1, invariant=1)
+            asset_temp_dir = tempfile.TemporaryDirectory(prefix=".voterslip-assets-", dir=os.path.dirname(os.path.abspath(output_path)))
             c.setTitle(f"VoterSlips - {cand['name']}")
     
             # None means use the saved list value; an explicit string (including
@@ -344,6 +384,27 @@ def generate_slips_pdf(
             election_date_text = _format_bangla_date(
                 cand["election_date"] if "election_date" in cand.keys() else ""
             )
+            metadata_asset_paths = {}
+            if template_reader:
+                metadata_values = (
+                    ("center", f"ভোট কেন্দ্র: {center_text}".strip()),
+                    ("area", f"ভোটার এলাকা: {area_text}".strip()),
+                    ("date", f"ভোট গ্রহণের তারিখ: {election_date_text}".strip()),
+                    ("ward", f"ওয়ার্ড নং: {ward_text}".strip()),
+                )
+                for key, value in metadata_values:
+                    pct = template_layout[key]
+                    box_width = grid.cell_w * pct["w"] / 100
+                    box_height = grid.cell_h * pct["h"] / 100
+                    px_width = max(1, int(round(box_width * 4)))
+                    px_height = max(1, int(round(box_height * 4)))
+                    reader = _bengali_image_reader(
+                        value, METADATA_FONT_SIZE_PT, px_width, px_height,
+                        "left", True, selected_font_path
+                    )
+                    asset_path = os.path.join(asset_temp_dir.name, f"metadata-{key}.png")
+                    reader._image.save(asset_path, format="PNG", optimize=False)
+                    metadata_asset_paths[key] = asset_path
             quality_dpi = int(quality_dpi)
             if quality_dpi not in {75, 100, 150, 200, 300}:
                 raise ValueError("PDF মান 75, 100, 150, 200 অথবা 300 DPI হতে হবে")
@@ -386,7 +447,11 @@ def generate_slips_pdf(
                     if px1 <= px0 or py1 <= py0:
                         raise ValueError(f"ভোটার {idx + 1}-এর ক্রপ সীমানা ভুল")
                     voter_image = page_image.crop((px0, py0, px1, py1))
-                    voter_reader = ImageReader(voter_image)
+                    # Unique temporary JPEG path avoids ReportLab re-hashing every
+                    # cropped image's complete RGB buffer before placing it.
+                    voter_asset_path = os.path.join(asset_temp_dir.name, f"voter-{idx:08d}.jpg")
+                    voter_image.save(voter_asset_path, format="JPEG", quality=94, optimize=False, subsampling=0)
+                    voter_reader = voter_asset_path
                 else:
                     voter_reader = row["image_path"]
                 slot = idx % per_page
@@ -416,24 +481,16 @@ def generate_slips_pdf(
                     if metadata_mode:
                         voter_image.close()
                     c.setFillColorRGB(0, 0, 0)
-                    for key, label, value in (
-                        ("center", "ভোট কেন্দ্র:", center_text),
-                        ("area", "ভোটার এলাকা:", area_text),
-                        ("ward", "ওয়ার্ড নং:", ward_text),
-                        ("date", "ভোট গ্রহণের তারিখ:", election_date_text),
-                    ):
+                    for key in ("center", "area", "date", "ward"):
                         text_x, text_y, text_w, text_h = boxes[key]
-                        combined = f"{label} {str(value or '')}".strip()
-                        _draw_fitted_text(
-                            c, text_x, text_y, text_w, text_h,
-                            combined, max_font=18.0, align="left", wrap=True, font_path=selected_font_path
-                        )
+                        c.drawImage(metadata_asset_paths[key], text_x, text_y,
+                                    width=text_w, height=text_h, mask="auto")
                     _draw_hidden_unicode_text(c, x + 2, y + 2, font_name, (
                         voter_serial, cand["name"], cand["position"], cand["symbol_name"],
                         f"ভোট কেন্দ্র: {center_text}",
                         f"ভোটার এলাকা: {area_text}",
-                        f"ওয়ার্ড নং: {ward_text}",
                         f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
+                        f"ওয়ার্ড নং: {ward_text}",
                     ))
                     continue
 
@@ -502,8 +559,8 @@ def generate_slips_pdf(
                     voter_serial, cand["name"], cand["position"], cand["symbol_name"],
                     f"ভোট কেন্দ্র: {center_text}",
                     f"ভোটার এলাকা: {area_text}",
-                    f"ওয়ার্ড নং: {ward_text}",
                     f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
+                    f"ওয়ার্ড নং: {ward_text}",
                 ))
     
             c.save()
@@ -515,6 +572,8 @@ def generate_slips_pdf(
                 pass
             raise
         finally:
+            if asset_temp_dir is not None:
+                asset_temp_dir.cleanup()
             if cached_page_image is not None:
                 cached_page_image.close()
             cached_page_pix = None

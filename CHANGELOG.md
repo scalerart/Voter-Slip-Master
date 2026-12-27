@@ -93,3 +93,11 @@
 - Added group selection bounds with eight mouse resize handles.
 - Added horizontal/vertical group stretch and group drag with canvas-bound clamping.
 - Preserved existing default geometry and saved template layout compatibility.
+
+
+## v5.9.2 — 2026-12-27
+- Updated uploaded-slip default field order: polling centre, voter area, election date + ward on one row, then voter record.
+- Migrates untouched v5.9.1 default layouts while preserving user-customized layouts.
+- Enforces strict 12pt for uploaded-template metadata and surfaces insufficient text-box geometry instead of shrinking text.
+- Sets the designer and live preview metadata typography to 12pt.
+- Speeds up PDF output by reusing pre-rendered metadata assets, file-backed XObjects, and direct DCTDecode JPEG streams (ASCII85 disabled).
