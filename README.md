@@ -1,4 +1,4 @@
-# VoterSlip Pro 5.6.0 — Smart Voter Crop & PDF Edition
+# VoterSlip Pro 5.9.5 — Smart Voter Crop & PDF Edition
 
 Desktop application for importing voter-list PDFs, storing the import geography and gender metadata, maintaining reusable candidate profiles, and generating printable voter-slip PDFs.
 

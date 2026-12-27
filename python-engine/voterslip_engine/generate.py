@@ -105,6 +105,51 @@ def _normalize_template_layout(value):
         result[key] = box
     return result
 
+
+def _fit_metadata_layout(layout, required_heights_pt, cell_height_pt):
+    """Expand 12pt metadata rows and reflow them top-to-bottom without overlap."""
+    if cell_height_pt <= 0:
+        raise ValueError("স্লিপের উচ্চতা সঠিক নয়")
+    result = {key: dict(value) for key, value in layout.items()}
+    gap_pct = max(0.35, 2.0 / cell_height_pt * 100.0)
+
+    def required_pct(key):
+        # Add a small safety allowance for font ascenders/descenders and raster rounding.
+        points = float(required_heights_pt.get(key, 0.0)) + 1.5
+        return points / cell_height_pt * 100.0
+
+    center = result["center"]
+    center["h"] = max(center["h"], required_pct("center"))
+
+    area = result["area"]
+    area["y"] = max(area["y"], center["y"] + center["h"] + gap_pct)
+    area["h"] = max(area["h"], required_pct("area"))
+
+    date = result["date"]
+    ward = result["ward"]
+    row_y = max(date["y"], ward["y"], area["y"] + area["h"] + gap_pct)
+    row_h = max(date["h"], ward["h"], required_pct("date"), required_pct("ward"))
+    date["y"] = ward["y"] = row_y
+    date["h"] = ward["h"] = row_h
+
+    voter = result["voter"]
+    voter["y"] = max(voter["y"], row_y + row_h + gap_pct)
+    voter["h"] = min(voter["h"], max(0.0, 100.0 - voter["y"]))
+
+    if voter["y"] >= 100.0 or voter["h"] < 5.0:
+        raise ValueError(
+            "১২ pt বাংলা লেখা সম্পূর্ণ দেখাতে টেমপ্লেটে পর্যাপ্ত জায়গা নেই। "
+            "ভোট কেন্দ্র/এলাকার Text Box চওড়া করুন অথবা ভোটারের তথ্যের বক্স কিছুটা নিচে সরিয়ে জায়গা তৈরি করুন।"
+        )
+    if center["y"] + center["h"] > area["y"] + 0.01:
+        raise ValueError("ভোট কেন্দ্র ও ভোটার এলাকার Text Box-এর মধ্যে জায়গা তৈরি করুন।")
+    if area["y"] + area["h"] > date["y"] + 0.01:
+        raise ValueError("ভোটার এলাকা ও তারিখের Text Box-এর মধ্যে জায়গা তৈরি করুন।")
+    if row_y + row_h > voter["y"] + 0.01:
+        raise ValueError("তারিখ/ওয়ার্ড এবং ভোটারের তথ্যের Text Box-এর মধ্যে জায়গা তৈরি করুন।")
+    return result
+
+
 def _load_bangla_font():
     """Register bundled Bengali font for the invisible searchable PDF text layer."""
     module_dir = os.path.dirname(os.path.abspath(__file__))
@@ -165,22 +210,55 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
     )
     document = fitz.open()
     try:
-        page = document.new_page(width=point_width, height=point_height)
-        spare_height, _scale = page.insert_htmlbox(
-            page.rect,
-            f"<body>{html.escape(text)}</body>",
-            css=css,
-            archive=fitz.Archive(os.path.dirname(font_path)),
-            scale_low=1.0 if abs(float(font_size) - METADATA_FONT_SIZE_PT) < 0.001 else 0.0,
-        )
-        if spare_height < 0:
-            raise ValueError("টেমপ্লেটের Text Box-এ সম্পূর্ণ বাংলা লেখা ধরানো যাচ্ছে না")
-        pix = page.get_pixmap(
-            matrix=fitz.Matrix(scale, scale),
-            alpha=True,
-            annots=False,
-        )
-        image = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
+        fixed_12pt = abs(float(font_size) - METADATA_FONT_SIZE_PT) < 0.001
+        if fixed_12pt:
+            # Never reduce the required 12pt font to force it into a short box.
+            # Measure the wrapped text in a tall temporary page, then return only
+            # the pixels actually needed. The PDF layout pass expands/reflows rows.
+            if point_width < 20.0:
+                raise ValueError(
+                    "১২ pt বাংলা লেখা দেখানোর জন্য Text Box-এর প্রস্থ খুব কম। "
+                    "ডিজাইনে বক্সটি আড়াআড়ি বড় করুন।"
+                )
+            measure_height = max(160.0, min(2400.0, len(text) * 3.0))
+            page = document.new_page(width=point_width, height=measure_height)
+            spare_height, _scale = page.insert_htmlbox(
+                page.rect,
+                f"<body>{html.escape(text)}</body>",
+                css=css,
+                archive=fitz.Archive(os.path.dirname(font_path)),
+                scale_low=1.0,
+            )
+            if spare_height < 0:
+                raise ValueError(
+                    "১২ pt বাংলা লেখা Text Box-এর প্রস্থে সাজানো যাচ্ছে না। "
+                    "Text Box আড়াআড়ি বড় করুন বা লেখাটি সংক্ষিপ্ত করুন।"
+                )
+            used_height_pt = max(1.0, measure_height - spare_height + 1.5)
+            pix = page.get_pixmap(
+                matrix=fitz.Matrix(scale, scale),
+                alpha=True,
+                annots=False,
+                clip=fitz.Rect(0, 0, point_width, used_height_pt),
+            )
+            image = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
+        else:
+            page = document.new_page(width=point_width, height=point_height)
+            spare_height, _scale = page.insert_htmlbox(
+                page.rect,
+                f"<body>{html.escape(text)}</body>",
+                css=css,
+                archive=fitz.Archive(os.path.dirname(font_path)),
+                scale_low=0.0,
+            )
+            if spare_height < 0:
+                raise ValueError("টেমপ্লেটের Text Box-এ সম্পূর্ণ লেখা ধরানো যাচ্ছে না")
+            pix = page.get_pixmap(
+                matrix=fitz.Matrix(scale, scale),
+                alpha=True,
+                annots=False,
+            )
+            image = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
     finally:
         document.close()
     return ImageReader(image)
@@ -391,6 +469,8 @@ def generate_slips_pdf(
                 cand["election_date"] if "election_date" in cand.keys() else ""
             )
             metadata_asset_paths = {}
+            metadata_asset_heights = {}
+            metadata_layout = template_layout
             if template_reader:
                 metadata_values = (
                     ("center", f"ভোট কেন্দ্র: {center_text}".strip()),
@@ -398,19 +478,24 @@ def generate_slips_pdf(
                     ("date", f"ভোট গ্রহণের তারিখ: {election_date_text}".strip()),
                     ("ward", f"ওয়ার্ড নং: {ward_text}".strip()),
                 )
+                required_heights = {}
                 for key, value in metadata_values:
                     pct = template_layout[key]
                     box_width = grid.cell_w * pct["w"] / 100
-                    box_height = grid.cell_h * pct["h"] / 100
                     px_width = max(1, int(round(box_width * 4)))
-                    px_height = max(1, int(round(box_height * 4)))
                     reader = _bengali_image_reader(
-                        value, METADATA_FONT_SIZE_PT, px_width, px_height,
+                        value, METADATA_FONT_SIZE_PT, px_width, 1,
                         "left", True, selected_font_path
                     )
                     asset_path = os.path.join(asset_temp_dir.name, f"metadata-{key}.png")
                     reader._image.save(asset_path, format="PNG", optimize=False)
                     metadata_asset_paths[key] = asset_path
+                    asset_width_px, asset_height_px = reader.getSize()
+                    metadata_asset_heights[key] = asset_height_px / 4.0
+                    required_heights[key] = asset_height_px / 4.0
+                metadata_layout = _fit_metadata_layout(
+                    template_layout, required_heights, grid.cell_h
+                )
             quality_dpi = int(quality_dpi)
             if quality_dpi not in {75, 100, 150, 200, 300}:
                 raise ValueError("PDF মান 75, 100, 150, 200 অথবা 300 DPI হতে হবে")
@@ -471,7 +556,7 @@ def generate_slips_pdf(
                 if template_reader:
                     c.drawImage(template_reader, x, y, width=w, height=h, mask='auto')
                     boxes = {}
-                    for key, pct in template_layout.items():
+                    for key, pct in metadata_layout.items():
                         boxes[key] = (
                             x + w * pct["x"] / 100,
                             y + h * (100 - pct["y"] - pct["h"]) / 100,
@@ -486,8 +571,10 @@ def generate_slips_pdf(
                     c.setFillColorRGB(0, 0, 0)
                     for key in ("center", "area", "date", "ward"):
                         text_x, text_y, text_w, text_h = boxes[key]
-                        c.drawImage(metadata_asset_paths[key], text_x, text_y,
-                                    width=text_w, height=text_h, mask="auto")
+                        natural_h = min(text_h, metadata_asset_heights[key])
+                        draw_y = text_y + (text_h - natural_h) / 2.0
+                        c.drawImage(metadata_asset_paths[key], text_x, draw_y,
+                                    width=text_w, height=natural_h, mask="auto")
                     _draw_hidden_unicode_text(c, x + 2, y + 2, font_name, (
                         voter_serial, cand["name"], cand["position"], cand["symbol_name"],
                         f"ভোট কেন্দ্র: {center_text}",

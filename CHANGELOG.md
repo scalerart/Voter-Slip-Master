@@ -1,3 +1,8 @@
+# VoterSlip Pro v5.9.5
+
+- Fixed Bengali 12pt template metadata overflow: text is measured and wrapped at a fixed physical 12pt size, metadata rows dynamically expand and reflow in the required order, and date/ward remain aligned on one row.
+- Added regression tests for long Bengali center/area names, no-overlap row reflow, fixed-size metadata, and end-to-end metadata-mode PDF export.
+
 # VoterSlip Pro v5.6.1
 
 - Fixed missing `get_candidates` RPC handler that prevented the app from completing startup and showed an Electron IPC unknown-method error.

@@ -16,6 +16,8 @@ from voterslip_engine.generate import (
     _normalize_pdf_text,
     _load_bangla_font_path,
     _normalize_template_layout,
+    _fit_metadata_layout,
+    DEFAULT_TEMPLATE_LAYOUT,
     _safe_filename,
     generate_slips_pdf, generate_batch_pdfs,
 )
@@ -222,9 +224,35 @@ class EngineValidationTests(unittest.TestCase):
         reader = _bengali_image_reader("ভোট কেন্দ্র: পরীক্ষামূলক বিদ্যালয়", 12, 1200, 100, "left", True)
         self.assertIsNotNone(reader)
 
-    def test_fixed_12pt_metadata_does_not_silently_shrink_into_tiny_box(self):
-        with self.assertRaises(ValueError):
-            _bengali_image_reader("ভোট কেন্দ্র", 12, 200, 24, "left", True)
+    def test_fixed_12pt_metadata_expands_height_instead_of_shrinking_or_failing(self):
+        reader = _bengali_image_reader("ভোট কেন্দ্র", 12, 200, 24, "left", True)
+        self.assertIsNotNone(reader)
+        # A 24px requested box is too short for 12pt Bengali; returned artwork
+        # grows vertically while retaining the requested physical 12pt size.
+        self.assertGreater(reader.getSize()[1], 24)
+
+    def test_fixed_12pt_metadata_reflows_rows_without_overlap(self):
+        layout = _fit_metadata_layout(
+            DEFAULT_TEMPLATE_LAYOUT,
+            {"center": 28, "area": 28, "date": 16, "ward": 16},
+            260,
+        )
+        self.assertLessEqual(layout["center"]["y"] + layout["center"]["h"], layout["area"]["y"])
+        self.assertLessEqual(layout["area"]["y"] + layout["area"]["h"], layout["date"]["y"])
+        self.assertEqual(layout["date"]["y"], layout["ward"]["y"])
+        self.assertEqual(layout["date"]["h"], layout["ward"]["h"])
+        self.assertLessEqual(layout["date"]["y"] + layout["date"]["h"], layout["voter"]["y"])
+
+    def test_fixed_12pt_metadata_reports_when_template_has_no_remaining_space(self):
+        cramped = {
+            "center": {"x": 1, "y": 60, "w": 98, "h": 9},
+            "area": {"x": 1, "y": 70, "w": 98, "h": 9},
+            "date": {"x": 1, "y": 80, "w": 72, "h": 9},
+            "ward": {"x": 74, "y": 80, "w": 25, "h": 9},
+            "voter": {"x": 1, "y": 90, "w": 98, "h": 10},
+        }
+        with self.assertRaisesRegex(ValueError, "১২ pt বাংলা লেখা সম্পূর্ণ দেখাতে"):
+            _fit_metadata_layout(cramped, {"center": 35, "area": 35, "date": 20, "ward": 15}, 260)
 
     def test_template_layout_clamps_boxes_inside_slip(self):
         layout = _normalize_template_layout({
@@ -468,6 +496,68 @@ class EngineValidationTests(unittest.TestCase):
                 self.assertIn("ভোট গ্রহণের তারিখ: ২২ ডিসেম্বর ২০২৬", extracted)
             with fitz.open(portrait_path) as document:
                 self.assertLess(document[0].rect.width, document[0].rect.height)
+
+    def test_template_generation_reflows_long_bengali_metadata_at_fixed_12pt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            template_path = os.path.join(directory, "template.png")
+            source_path = os.path.join(directory, "source.pdf")
+            output_path = os.path.join(directory, "long-metadata.pdf")
+            Image.new("RGB", (600, 400), "white").save(template_path)
+            source = fitz.open()
+            source_page = source.new_page(width=595, height=842)
+            source_page.insert_text((30, 40), "Voter source")
+            source.save(source_path)
+            source.close()
+
+            conn = sqlite3.connect(":memory:")
+            conn.row_factory = sqlite3.Row
+            conn.executescript("""
+                CREATE TABLE imports (
+                    id INTEGER, ward TEXT, voter_area TEXT, polling_center TEXT,
+                    source_path TEXT
+                );
+                CREATE TABLE candidates (
+                    id INTEGER, name TEXT, photo_path TEXT, symbol_path TEXT,
+                    slogan_top TEXT, position TEXT, symbol_name TEXT,
+                    template_path TEXT, template_layout TEXT, election_date TEXT
+                );
+                CREATE TABLE voter_crops (
+                    import_id INTEGER, slot_index INTEGER, page_num INTEGER,
+                    crop_geometry TEXT, image_path TEXT, original_serial TEXT
+                );
+            """)
+            conn.execute(
+                "INSERT INTO imports VALUES (1, '০৭', 'এলাকা', 'কেন্দ্র', ?)",
+                (source_path,),
+            )
+            conn.execute(
+                "INSERT INTO candidates VALUES (1, 'প্রার্থী', '', '', '', '', '', ?, '{}', '2027-01-17')",
+                (template_path,),
+            )
+            conn.execute(
+                "INSERT INTO voter_crops VALUES (1, 0, 1, ?, '', '০০১')",
+                ('{"x":0.1,"y":0.1,"w":0.8,"h":0.8}',),
+            )
+            long_center = "চরবগা সরকারি প্রাথমিক বিদ্যালয় ও উচ্চ মাধ্যমিক পরীক্ষাকেন্দ্র"
+            long_area = "পূর্ব চরবগা গ্রাম, পশ্চিম চরবগা বাজার, উত্তর পাড়া"
+            with patch("voterslip_engine.generate.get_conn", return_value=conn):
+                result = generate_slips_pdf(
+                    1, 1, output_path, per_page=6, orientation="landscape",
+                    polling_center=long_center, voter_area_override=long_area,
+                    ward_override="০৭", quality_dpi=75,
+                )
+            conn.close()
+            self.assertEqual(result["total_slips"], 1)
+            with fitz.open(output_path) as document:
+                extracted = document[0].get_text()
+                self.assertIn(f"ভোট কেন্দ্র: {long_center}", extracted)
+                self.assertIn("ভোটার এলাকা: পূর্ব চরবগা গ্রাম, পশ্চিম চরবগা বাজার, উত্তর পাড়া", extracted)
+                self.assertIn("ভোট গ্রহণের তারিখ: ১৭ জানুয়ারি ২০২৭", extracted)
+                self.assertIn("ওয়ার্ড নং: ০৭", extracted)
+                # Force a complete page rasterization as a final PDF render check.
+                pix = document[0].get_pixmap(matrix=fitz.Matrix(1, 1), alpha=False)
+                self.assertGreater(pix.width, 100)
+                self.assertGreater(pix.height, 100)
 
     def test_existing_database_migrates_template_and_center_columns(self):
         with tempfile.TemporaryDirectory() as directory:
