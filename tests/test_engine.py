@@ -39,7 +39,8 @@ class EngineValidationTests(unittest.TestCase):
             "চর বগা সরকারি প্রাথমিক বিদ্যালয়",
         )
         self.assertEqual(_normalize_pdf_text("ওয়ার্ড-৭"), "ওয়ার্ড-৭")
-        self.assertEqual(_format_bangla_date("2026-12-22"), "২২-১২-২০২৬")
+        self.assertEqual(_format_bangla_date("2026-12-22"), "২২ ডিসেম্বর ২০২৬")
+        self.assertEqual(_format_bangla_date("2027-01-17"), "১৭ জানুয়ারি ২০২৭")
 
     def test_safe_filename_removes_windows_reserved_characters(self):
         self.assertEqual(_safe_filename('A/B:C*D?'), 'A_B_C_D_')
@@ -136,7 +137,7 @@ class EngineValidationTests(unittest.TestCase):
             "ভোট কেন্দ্র: চরবগা সরকারি প্রাথমিক বিদ্যালয় ও উচ্চ মাধ্যমিক পরীক্ষাকেন্দ্র",
             "ভোটার এলাকা: পূর্ব চরবগা গ্রাম, পশ্চিম চরবগা বাজার, উত্তর পাড়া",
             "ওয়ার্ড নং: ৭",
-            "ভোট গ্রহণের তারিখ: ২২-১২-২০২৬",
+            "ভোট গ্রহণের তারিখ: ২২ ডিসেম্বর ২০২৬",
         ):
             reader = _bengali_image_reader(value, 18, 320, 48, "left", False)
             self.assertIsNotNone(reader)
@@ -219,17 +220,6 @@ class EngineValidationTests(unittest.TestCase):
         self.assertEqual(layout["voter"], {"x": 80.0, "y": 0.0, "w": 20.0, "h": 30.0})
         self.assertEqual(layout["center"]["x"], 1.0)
         self.assertEqual(layout["center"]["w"], 1.0)
-
-    def test_new_candidate_layers_exist_and_stay_inside_template(self):
-        layout = _normalize_template_layout({})
-        for key in ("candidate_name", "candidate_photo", "symbol", "voter", "center", "area", "ward", "date"):
-            self.assertIn(key, layout)
-            box = layout[key]
-            self.assertGreaterEqual(box["x"], 0)
-            self.assertGreaterEqual(box["y"], 0)
-            self.assertLessEqual(box["x"] + box["w"], 100)
-            self.assertLessEqual(box["y"] + box["h"], 100)
-        self.assertEqual(layout["candidate_name"], {"x": 24.0, "y": 24.0, "w": 52.0, "h": 9.0})
 
     def test_variable_width_serials_are_detected_as_complete_text_blocks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -434,7 +424,7 @@ class EngineValidationTests(unittest.TestCase):
                 self.assertIn("ভোট কেন্দ্র: চরবগা সরকারি প্রাথমিক বিদ্যালয় ও পরীক্ষাকেন্দ্র", extracted)
                 self.assertIn("ভোটার এলাকা: পূর্ব চরবগা গ্রাম পশ্চিম পাড়া", extracted)
                 self.assertIn("ওয়ার্ড নং: ৭", extracted)
-                self.assertIn("ভোট গ্রহণের তারিখ: ২২-১২-২০২৬", extracted)
+                self.assertIn("ভোট গ্রহণের তারিখ: ২২ ডিসেম্বর ২০২৬", extracted)
             with fitz.open(portrait_path) as document:
                 self.assertLess(document[0].rect.width, document[0].rect.height)
 

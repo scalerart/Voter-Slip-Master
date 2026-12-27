@@ -20,14 +20,11 @@ from .layout import compute_cut_stack_print_indices
 PAGE_SIZES = {"A4": A4, "LEGAL": legal, "LETTER": letter}
 MAX_RENDER_PIXELS = 16_000_000
 DEFAULT_TEMPLATE_LAYOUT = {
-    "candidate_name": {"x": 24, "y": 24, "w": 52, "h": 9},
-    "candidate_photo": {"x": 3, "y": 8, "w": 18, "h": 32},
-    "symbol": {"x": 79, "y": 8, "w": 18, "h": 32},
-    "voter": {"x": 1, "y": 56, "w": 98, "h": 40},
-    "center": {"x": 1, "y": 39, "w": 89, "h": 9},
-    "area": {"x": 2, "y": 49, "w": 72, "h": 6},
-    "ward": {"x": 84, "y": 49, "w": 14, "h": 6},
-    "date": {"x": 18, "y": 94, "w": 64, "h": 4},
+    "voter": {"x": 0, "y": 64, "w": 68, "h": 32},
+    "center": {"x": 1, "y": 47, "w": 66, "h": 9},
+    "area": {"x": 1, "y": 57, "w": 42, "h": 6},
+    "ward": {"x": 43, "y": 57, "w": 24, "h": 6},
+    "date": {"x": 1, "y": 43, "w": 66, "h": 5},
 }
 
 
@@ -43,8 +40,13 @@ def _format_bangla_date(value):
         return ""
     match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", raw)
     if match:
-        year, month, day = match.groups()
-        raw = f"{day}-{month}-{year}"
+        year, month, day = map(int, match.groups())
+        months = (
+            "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
+            "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর",
+        )
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            raw = f"{day} {months[month - 1]} {year}"
     return raw.translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
 
 
@@ -117,8 +119,7 @@ def _page_render_matrix(page_rect, quality_dpi: int = 200):
 
 @lru_cache(maxsize=64)
 def _bengali_image_reader(text: str, font_size: float, px_width: int,
-                         px_height: int, align: str, wrap: bool, font_path: str = "",
-                         color: str = "#000000"):
+                         px_height: int, align: str, wrap: bool, font_path: str = ""):
     """Shape Bengali with MuPDF/HarfBuzz and cache the transparent artwork."""
     text = _normalize_pdf_text(text)
     if not text:
@@ -136,7 +137,7 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
         f"@font-face {{ font-family: '{font_name}'; "
         f"src: url('{font_file}'); }}"
         f"body {{ font-family: '{font_name}'; font-size: {start_size:.3f}pt; "
-        f"line-height: 1.2; color: {color}; margin: 0; padding: 0; "
+        f"line-height: 1.2; color: #000; margin: 0; padding: 0; "
         f"text-align: {'left' if align == 'left' else 'center'}; "
         f"white-space: {white_space}; }}"
     )
@@ -165,8 +166,7 @@ def _bengali_image_reader(text: str, font_size: float, px_width: int,
 
 def _draw_bengali_image(c, x: float, y: float, width: float, height: float,
                         text: str, font_size: float, align: str = "left",
-                        wrap: bool = False, font_path: str | None = None,
-                        color: str = "#000000"):
+                        wrap: bool = False, font_path: str | None = None):
     """Draw cached MuPDF/HarfBuzz-shaped Bengali text in a PDF box."""
     if not text or width <= 0 or height <= 0:
         return
@@ -174,7 +174,7 @@ def _draw_bengali_image(c, x: float, y: float, width: float, height: float,
     px_width = max(1, int(max(width, 1) * scale))
     px_height = max(1, int(max(height, 1) * scale))
     reader = _bengali_image_reader(str(text), float(font_size), px_width,
-                                   px_height, align, bool(wrap), font_path or _load_bangla_font_path(), color)
+                                   px_height, align, bool(wrap), font_path or _load_bangla_font_path())
     if reader is not None:
         c.saveState()
         try:
@@ -188,13 +188,11 @@ def _draw_bengali_image(c, x: float, y: float, width: float, height: float,
 
 def _draw_fitted_text(c, x: float, y: float, width: float, height: float,
                       text: str, max_font: float = 18.0, align: str = "left",
-                      wrap: bool = True, font_path: str | None = None,
-                      color: str = "#000000"):
+                      wrap: bool = True, font_path: str | None = None):
     if width <= 0 or height <= 0:
         return
     font_size = max(3.0, min(float(max_font), height * 0.68))
-    _draw_bengali_image(c, x, y, width, height, text, font_size, align, wrap=wrap,
-                        font_path=font_path, color=color)
+    _draw_bengali_image(c, x, y, width, height, text, font_size, align, wrap=wrap, font_path=font_path)
 
 def _draw_text(c, x: float, y: float, text: str, font_path: str | None = None):
     size = float(getattr(c, "_fontSize", 10.0) or 10.0)
@@ -335,7 +333,7 @@ def generate_slips_pdf(
         fd, temp_path = tempfile.mkstemp(prefix=".voterslip-", suffix=".tmp.pdf", dir=os.path.dirname(os.path.abspath(output_path)))
         os.close(fd)
         try:
-            c = canvas.Canvas(temp_path, pagesize=(page_w, page_h), pageCompression=1)
+            c = canvas.Canvas(temp_path, pagesize=(page_w, page_h), pageCompression=1, invariant=1)
             c.setTitle(f"VoterSlips - {cand['name']}")
     
             # None means use the saved list value; an explicit string (including
@@ -412,22 +410,11 @@ def generate_slips_pdf(
                             w * pct["w"] / 100,
                             h * pct["h"] / 100,
                         )
-                    # Candidate name/photo/symbol are dynamic layers in the uploaded artwork.
-                    name_x, name_y, name_w, name_h = boxes["candidate_name"]
-                    _draw_fitted_text(c, name_x, name_y, name_w, name_h, cand["name"],
-                                      max_font=20.0, align="center", wrap=False,
-                                      font_path=selected_font_path, color="#FFFFFF")
-                    photo_x, photo_y, photo_w, photo_h = boxes["candidate_photo"]
-                    symbol_x, symbol_y, symbol_w, symbol_h = boxes["symbol"]
-                    if photo_reader:
-                        c.drawImage(photo_reader, photo_x, photo_y, width=photo_w, height=photo_h,
-                                    preserveAspectRatio=True, anchor="c", mask="auto")
-                    if symbol_reader:
-                        c.drawImage(symbol_reader, symbol_x, symbol_y, width=symbol_w, height=symbol_h,
-                                    preserveAspectRatio=True, anchor="c", mask="auto")
                     voter_x, voter_y, voter_w, voter_h = boxes["voter"]
                     c.drawImage(voter_reader, voter_x, voter_y, width=voter_w, height=voter_h,
                                 preserveAspectRatio=True, anchor='c', mask='auto')
+                    if metadata_mode:
+                        voter_image.close()
                     c.setFillColorRGB(0, 0, 0)
                     for key, label, value in (
                         ("center", "ভোট কেন্দ্র:", center_text),
@@ -448,8 +435,6 @@ def generate_slips_pdf(
                         f"ওয়ার্ড নং: {ward_text}",
                         f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
                     ))
-                    if metadata_mode:
-                        voter_image.close()
                     continue
 
                 c.setLineWidth(0.75)
@@ -475,8 +460,8 @@ def generate_slips_pdf(
                 tx = x + w * 0.26
                 c.setFillColorRGB(0.05, 0.05, 0.05)
                 c.setFont(font_name, max(6, min(11, h * 0.06)))
-                if cand["slogan_top"]:
-                    _draw_text(c, tx, header_y + header_h * 0.76, cand["slogan_top"], selected_font_path)
+                if election_date_text:
+                    _draw_text(c, tx, header_y + header_h * 0.76, election_date_text, selected_font_path)
                 c.setFont(font_name, max(7, min(14, h * 0.085)))
                 _draw_text(c, tx, header_y + header_h * 0.44, cand["name"], selected_font_path)
                 c.setFont(font_name, max(6, min(10, h * 0.055)))
@@ -520,8 +505,6 @@ def generate_slips_pdf(
                     f"ওয়ার্ড নং: {ward_text}",
                     f"ভোট গ্রহণের তারিখ: {election_date_text}" if election_date_text else "",
                 ))
-                if metadata_mode:
-                    voter_image.close()
     
             c.save()
             os.replace(temp_path, output_path)

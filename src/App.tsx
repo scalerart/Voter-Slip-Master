@@ -22,14 +22,11 @@ declare global {
 }
 
 const DEFAULT_TEMPLATE_LAYOUT = {
-  candidate_name: { x: 24, y: 24, w: 52, h: 9 },
-  candidate_photo: { x: 3, y: 8, w: 18, h: 32 },
-  symbol: { x: 79, y: 8, w: 18, h: 32 },
-  voter: { x: 1, y: 56, w: 98, h: 40 },
-  center: { x: 1, y: 39, w: 89, h: 9 },
-  area: { x: 2, y: 49, w: 72, h: 6 },
-  ward: { x: 84, y: 49, w: 14, h: 6 },
-  date: { x: 18, y: 94, w: 64, h: 4 },
+  voter: { x: 0, y: 64, w: 68, h: 32 },
+  center: { x: 1, y: 47, w: 66, h: 9 },
+  area: { x: 1, y: 57, w: 42, h: 6 },
+  ward: { x: 43, y: 57, w: 24, h: 6 },
+  date: { x: 1, y: 43, w: 66, h: 5 }
 };
 const mergeTemplateLayout = (saved: any) => {
   const merged = Object.fromEntries(
@@ -55,8 +52,11 @@ const localFileUrl = (filePath: string) => {
 const formatBengaliDate = (value: string) => {
   const normalized = String(value || '').trim();
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
-  const formatted = match ? `${match[3]}-${match[2]}-${match[1]}` : normalized;
-  return formatted.replace(/\d/g, digit => '০১২৩৪৫৬৭৮৯'[Number(digit)]);
+  if (!match) return normalized.replace(/\d/g, digit => '০১২৩৪৫৬৭৮৯'[Number(digit)]);
+  const months = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+  const day = Number(match[3]), month = Number(match[2]), year = Number(match[1]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return normalized;
+  return `${day} ${months[month - 1]} ${year}`.replace(/\d/g, digit => '০১২৩৪৫৬৭৮৯'[Number(digit)]);
 };
 
 type SuggestionInputProps = {
@@ -154,9 +154,9 @@ export default function App() {
   const [templatePath, setTemplatePath] = useState('');
   const [designAspect, setDesignAspect] = useState(1.5);
   const [templateLayout, setTemplateLayout] = useState(DEFAULT_TEMPLATE_LAYOUT);
-  const [selectedTemplateLayers, setSelectedTemplateLayers] = useState<TemplateLayer[]>(['candidate_name', 'candidate_photo', 'symbol', 'voter', 'center', 'area', 'ward', 'date']);
   const designRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ layers: TemplateLayer[]; startX: number; startY: number; initial: typeof DEFAULT_TEMPLATE_LAYOUT } | null>(null);
+  const [selectedLayers, setSelectedLayers] = useState<TemplateLayer[]>([]);
+  const dragRef = useRef<{ layers: TemplateLayer[]; boxes: Record<string, {x:number;y:number}>; startX: number; startY: number } | null>(null);
   const resizeRef = useRef<{ layer: TemplateLayer; w: number; h: number; startX: number; startY: number } | null>(null);
   useEffect(() => {
     let active = true;
@@ -414,10 +414,10 @@ export default function App() {
     try {
       await window.api.rpc('save_candidate', {
         ...(editingCandidateId ? { id: editingCandidateId } : {}), name: candName, position: candPos, symbol_name: symbolName,
-        slogan_top: sloganTop, election_date: electionDate, photo_path: photoPath, symbol_path: symbolPath,
+        slogan_top: '', election_date: electionDate, photo_path: photoPath, symbol_path: symbolPath,
         template_path: templatePath, template_layout: JSON.stringify(templateLayout),
-        election_title: electionTitle, area_name: areaName,
-        party_line: partyLine, symbol_slogan: symbolSlogan, printer_credit: printerCredit
+        election_title: '', area_name: '',
+        party_line: '', symbol_slogan: '', printer_credit: ''
       });
       const wasEditing = !!editingCandidateId;
       setEditingCandidateId(null); setCandName(''); setCandPos(''); setSymbolName(''); setSloganTop('');
@@ -641,14 +641,11 @@ export default function App() {
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    const layers = selectedTemplateLayers.includes(layer) ? selectedTemplateLayers : [layer];
-    if (!selectedTemplateLayers.includes(layer)) setSelectedTemplateLayers([layer]);
-    dragRef.current = {
-      layers,
-      startX: event.clientX,
-      startY: event.clientY,
-      initial: JSON.parse(JSON.stringify(templateLayout)),
-    };
+    const layers = selectedLayers.includes(layer) ? selectedLayers : [layer];
+    if (!selectedLayers.includes(layer)) setSelectedLayers([layer]);
+    const boxes: Record<string, {x:number;y:number}> = {};
+    layers.forEach(key => { boxes[key] = { x: templateLayout[key].x, y: templateLayout[key].y }; });
+    dragRef.current = { layers, boxes, startX: event.clientX, startY: event.clientY };
   };
   const handleDesignPointerMove = (event: React.PointerEvent) => {
     const drag = dragRef.current;
@@ -659,15 +656,15 @@ export default function App() {
       const dx = (event.clientX - drag.startX) / bounds.width * 100;
       const dy = (event.clientY - drag.startY) / bounds.height * 100;
       setTemplateLayout(prev => {
-        const next = { ...prev } as typeof DEFAULT_TEMPLATE_LAYOUT;
-        for (const layer of drag.layers) {
-          const original = drag.initial[layer];
-          next[layer] = {
-            ...original,
-            x: Math.max(0, Math.min(100 - original.w, original.x + dx)),
-            y: Math.max(0, Math.min(100 - original.h, original.y + dy)),
+        const next = { ...prev };
+        drag.layers.forEach(key => {
+          const box = prev[key], initial = drag.boxes[key];
+          next[key] = {
+            ...box,
+            x: Math.max(0, Math.min(100 - box.w, initial.x + dx)),
+            y: Math.max(0, Math.min(100 - box.h, initial.y + dy))
           };
-        }
+        });
         return next;
       });
     } else if (resize) {
@@ -685,30 +682,24 @@ export default function App() {
     resizeRef.current = { layer, w: box.w, h: box.h, startX: event.clientX, startY: event.clientY };
   };
   const handleDesignPointerUp = () => { dragRef.current = null; resizeRef.current = null; };
-  const scaleSelectedDesignLayers = (factor: number) => {
-    const layers = selectedTemplateLayers.length ? selectedTemplateLayers : (Object.keys(DEFAULT_TEMPLATE_LAYOUT) as TemplateLayer[]);
+  const updateSelectedGeometry = (mode: 'scale' | 'horizontal', factor: number) => {
+    const targets = selectedLayers.length ? selectedLayers : (Object.keys(DEFAULT_TEMPLATE_LAYOUT) as TemplateLayer[]);
+    setSelectedLayers(targets);
     setTemplateLayout(prev => {
-      const boxes = layers.map(layer => prev[layer]);
-      const left = Math.min(...boxes.map(box => box.x));
-      const top = Math.min(...boxes.map(box => box.y));
-      const right = Math.max(...boxes.map(box => box.x + box.w));
-      const bottom = Math.max(...boxes.map(box => box.y + box.h));
-      const cx = (left + right) / 2;
-      const cy = (top + bottom) / 2;
-      const next = { ...prev } as typeof DEFAULT_TEMPLATE_LAYOUT;
-      for (const layer of layers) {
-        const box = prev[layer];
+      const next = { ...prev };
+      targets.forEach(key => {
+        const box = prev[key];
         const w = Math.max(1, Math.min(100, box.w * factor));
-        const h = Math.max(1, Math.min(100, box.h * factor));
-        const boxCx = box.x + box.w / 2;
-        const boxCy = box.y + box.h / 2;
-        const newCx = cx + (boxCx - cx) * factor;
-        const newCy = cy + (boxCy - cy) * factor;
-        next[layer] = {
-          x: Math.max(0, Math.min(100 - w, newCx - w / 2)),
-          y: Math.max(0, Math.min(100 - h, newCy - h / 2)), w, h,
-        };
-      }
+        if (mode === 'scale') {
+          const h = Math.max(1, Math.min(100, box.h * factor));
+          next[key] = {
+            x: Math.max(0, Math.min(100 - w, box.x + (box.w - w) / 2)),
+            y: Math.max(0, Math.min(100 - h, box.y + (box.h - h) / 2)), w, h
+          };
+        } else {
+          next[key] = { ...box, x: Math.max(0, Math.min(100 - w, box.x + (box.w - w) / 2)), w };
+        }
+      });
       return next;
     });
   };
@@ -722,7 +713,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.8.0</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.9.0</span>
               </div>
               <p className="text-xs">Polling & Batch Suite</p>
             </div>
@@ -1048,37 +1039,36 @@ export default function App() {
               <p className="text-sm text-slate-400">{tr('একবার সেভ করা তালিকা দিয়ে একাধিক প্রার্থীর স্লিপ তৈরি করুন', 'Create slips for multiple candidates using one saved voter list')}</p>
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 md:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="sm:col-span-2 border-b border-slate-800 pb-2"><h3 className="text-sm font-semibold text-emerald-300">১. প্রার্থীর পরিচিতি ও প্রতীক</h3><p className="mt-1 text-xs text-slate-500">নাম, পদবী, প্রতীক এবং প্রার্থীর ছবি ধারাবাহিকভাবে পূরণ করুন।</p></div>
               <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রার্থীর নাম", "Candidate Name")}<input value={candName} onChange={e => setCandName(e.target.value)} placeholder="প্রার্থীর নাম লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("পদবী / আসন", "Position / Seat")}<input value={candPos} onChange={e => setCandPos(e.target.value)} placeholder="পদবী / আসন লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রতীকের নাম", "Symbol Name")}<input value={symbolName} onChange={e => setSymbolName(e.target.value)} placeholder="প্রতীকের নাম লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("উপরের স্লোগান", "Header Slogan")}<input value={sloganTop} onChange={e => setSloganTop(e.target.value)} placeholder="স্লোগান লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <div className="sm:col-span-2 mt-2 border-b border-slate-800 pb-2"><h3 className="text-sm font-semibold text-emerald-300">২. নির্বাচন ও স্লিপের তথ্য</h3><p className="mt-1 text-xs text-slate-500">নির্বাচনের শিরোনাম, এলাকা, তারিখ এবং স্লোগান নির্ধারণ করুন।</p></div>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("ভোট গ্রহণের তারিখ", "Election date")}<input type="date" value={electionDate} onChange={e => setElectionDate(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('নির্বাচনের শিরোনাম', 'Election title')}<input value={electionTitle} onChange={e=>setElectionTitle(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('আসন / এলাকা', 'Area / Seat')}<input value={areaName} onChange={e=>setAreaName(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('দল / মনোনয়ন লাইন', 'Party / nomination line')}<input value={partyLine} onChange={e=>setPartyLine(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('প্রতীকের স্লোগান', 'Symbol slogan')}<input value={symbolSlogan} onChange={e=>setSymbolSlogan(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
-              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr('প্রিন্টার ক্রেডিট', 'Printer credit')}<input value={printerCredit} onChange={e=>setPrinterCredit(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("প্রার্থীর পরিচিতি / পদবী", "Candidate introduction / position")}<input value={candPos} onChange={e => setCandPos(e.target.value)} placeholder="চেয়ারম্যান পদপ্রার্থী" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("নির্বাচনী প্রতীকের নাম", "Election symbol")}<input value={symbolName} onChange={e => setSymbolName(e.target.value)} placeholder="প্রতীকের নাম লিখুন" className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /></label>
+              <label className="text-xs text-slate-300 flex flex-col gap-2">{tr("ভোট গ্রহণের তারিখ", "Election date")}<input type="date" value={electionDate} onChange={e => setElectionDate(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm" /><span className="text-[11px] text-emerald-300">{electionDate ? formatBengaliDate(electionDate) : 'তারিখ নির্বাচন করুন'}</span></label>
               <button onClick={async () => { const p = await window.api.pickImage(); if (p) setPhotoPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-left truncate">{tr('প্রার্থীর ছবি নির্বাচন', 'Select candidate photo')}<br/><span className="text-xs text-emerald-300">{photoPath || tr('কোনো ছবি নির্বাচিত হয়নি', 'No photo selected')}</span></button>
               <button onClick={async () => { const p = await window.api.pickImage(); if (p) setSymbolPath(p); }} className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-left truncate">{tr('প্রতীকের ছবি নির্বাচন', 'Select symbol image')}<br/><span className="text-xs text-emerald-300">{symbolPath || tr('কোনো ছবি নির্বাচিত হয়নি', 'No image selected')}</span></button>
               <div className="sm:col-span-2 rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-white">৩. {tr('আপলোড করা স্লিপ ডিজাইন', 'Uploaded slip design')}</div>
+                    <div className="text-sm font-semibold text-white">{tr('আপলোড করা স্লিপ ডিজাইন', 'Uploaded slip design')}</div>
                     <div className="text-xs text-slate-400 mt-1">{tr('আপনার স্লিপের ব্যাকগ্রাউন্ড PNG/JPG/WEBP হিসেবে দিন; ভোটারের তথ্য, কেন্দ্র, এলাকা ও ওয়ার্ড নির্দিষ্ট স্থানে বসান।', 'Upload your slip artwork as PNG/JPG/WEBP, then position voter details and location fields.')}</div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => setSelectedTemplateLayers(['candidate_name', 'candidate_photo', 'symbol', 'voter', 'center', 'area', 'ward', 'date'])} className="px-3 py-2 rounded-lg bg-emerald-500/15 text-emerald-200 text-xs border border-emerald-500/30">সবগুলো সিলেক্ট</button>
-                    <button type="button" onClick={() => setSelectedTemplateLayers([])} className="px-3 py-2 rounded-lg bg-slate-800 text-slate-300 text-xs">সিলেকশন বাতিল</button>
-                    <button type="button" onClick={() => scaleSelectedDesignLayers(0.95)} disabled={!selectedTemplateLayers.length} className="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 text-xs">− ৫% ছোট</button>
-                    <button type="button" onClick={() => scaleSelectedDesignLayers(1.05)} disabled={!selectedTemplateLayers.length} className="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 text-xs">+ ৫% বড়</button>
+                  <div className="flex gap-2">
                     <button onClick={async () => { const p = await window.api.pickImage(); if (p) setTemplatePath(p); }} className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-emerald-200">
                       {templatePath ? tr('স্লিপ ডিজাইন বদলান', 'Change slip design') : tr('স্লিপ ডিজাইন আপলোড', 'Upload slip design')}
                     </button>
-                    <button onClick={() => setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT)} className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">{tr('অবস্থান রিসেট', 'Reset positions')}</button>
+                    <button onClick={() => { setTemplateLayout(DEFAULT_TEMPLATE_LAYOUT); setSelectedLayers([]); }} className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">{tr('অবস্থান রিসেট', 'Reset positions')}</button>
                   </div>
                 </div>
+                {templatePath && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 p-3">
+                    <span className="text-xs font-semibold text-slate-200">লেয়ার নির্বাচন: {selectedLayers.length}টি</span>
+                    <button type="button" onClick={() => setSelectedLayers(Object.keys(DEFAULT_TEMPLATE_LAYOUT) as TemplateLayer[])} className="rounded-lg bg-emerald-600/20 px-3 py-2 text-xs text-emerald-200">সবগুলো নির্বাচন</button>
+                    <button type="button" onClick={() => setSelectedLayers([])} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">নির্বাচন বাতিল</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('scale', 1.05)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">সব নির্বাচিত ৫% বড়</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('scale', 0.95)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">সব নির্বাচিত ৫% ছোট</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('horizontal', 1.05)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">ডানে-বামে ৫% লম্বা</button>
+                    <button type="button" onClick={() => updateSelectedGeometry('horizontal', 0.95)} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200">ডানে-বামে ৫% ছোট</button>
+                  </div>
+                )}
                 {templatePath ? (
                   <div
                     ref={designRef}
@@ -1089,9 +1079,6 @@ export default function App() {
                     onPointerCancel={handleDesignPointerUp}
                   >
                     {([
-                      ['candidate_name', 'প্রার্থীর নাম'],
-                      ['candidate_photo', 'প্রার্থীর ছবি'],
-                      ['symbol', 'নির্বাচনী প্রতীক'],
                       ['voter', 'ভোটার তথ্য'],
                       ['center', 'ভোট কেন্দ্র'],
                       ['area', 'ভোটার এলাকা'],
@@ -1104,11 +1091,11 @@ export default function App() {
                           key={layer}
                           onPointerDown={event => handleDesignPointerDown(event, layer)}
                           className={`absolute flex items-center justify-center overflow-hidden border-2 border-dashed text-center text-[clamp(7px,1.3vw,13px)] leading-tight cursor-move ${
-                            selectedTemplateLayers.includes(layer) ? 'border-amber-400 ring-2 ring-amber-300/40' : layer === 'voter' ? 'border-sky-500 bg-white/80 text-slate-900' : 'border-emerald-600 bg-white/85 text-emerald-950'
+                            selectedLayers.includes(layer) ? 'border-amber-500 bg-amber-100/90 text-slate-950 ring-2 ring-amber-400' : (layer === 'voter' ? 'border-sky-500 bg-white/80 text-slate-900' : 'border-emerald-600 bg-white/85 text-emerald-950')
                           }`}
                           style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%` }}
                         >
-                          {layer === 'voter' ? <span className="whitespace-pre-line">{"০০০১  নাম: ভোটারের নাম\nপিতা: ...  ঠিকানা: ..."}</span> : layer === 'candidate_name' ? candName || 'প্রার্থীর নাম' : layer === 'candidate_photo' ? 'প্রার্থীর ছবি' : layer === 'symbol' ? 'নির্বাচনী প্রতীক' : label}
+                          {layer === 'voter' ? <span className="whitespace-pre-line">{"০০০১  নাম: ভোটারের নাম\nপিতা: ...  ঠিকানা: ..."}</span> : label}
                           <button
                             type="button"
                             aria-label={tr('লেয়ার আকার ছোট-বড় করুন', 'Resize layer')}
@@ -1127,9 +1114,6 @@ export default function App() {
                 {templatePath && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {([
-                      ['candidate_name', tr('প্রার্থীর নাম', 'Candidate name')],
-                      ['candidate_photo', tr('প্রার্থীর ছবি', 'Candidate photo')],
-                      ['symbol', tr('নির্বাচনী প্রতীক', 'Election symbol')],
                       ['voter', tr('ভোটার তথ্য', 'Voter information')],
                       ['center', tr('ভোট কেন্দ্র', 'Polling centre')],
                       ['area', tr('ভোটার এলাকা', 'Voter area')],
@@ -1146,7 +1130,7 @@ export default function App() {
                       }));
                       return (
                         <div key={layer} className="rounded-lg border border-slate-800 bg-slate-900 p-2">
-                          <label className="mb-2 flex items-center gap-2 text-[11px] text-slate-300"><input type="checkbox" checked={selectedTemplateLayers.includes(layer)} onChange={e => setSelectedTemplateLayers(prev => e.target.checked ? [...prev, layer] : prev.filter(item => item !== layer))} />{label} নির্বাচন</label>
+                          <div className="mb-2 text-[11px] text-slate-300">{label}</div>
                           <div className="grid grid-cols-2 gap-2">
                             <label className="text-[10px] text-slate-500">{tr('প্রস্থ', 'Width')}
                               <input type="number" min={1} max={100} value={Math.round(box.w)} onChange={e => update('w', Number(e.target.value))} className="mt-1 w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200" />

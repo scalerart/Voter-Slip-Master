@@ -78,3 +78,11 @@
 - Added Dashboard, History & Jobs and export-job persistence.
 - Bounded the HTML export source-page cache to two rendered pages.
 - Added regression tests for template persistence, HTML crop job preparation and OCR grid retention.
+
+## v5.9.0 — 2026-12-27
+
+- Candidate profile form simplified to candidate name, position, symbol, election date, candidate photo, symbol image and slip artwork.
+- Election date now replaces the former top slogan in the standard slip header and is formatted in Bengali long-date form (e.g. ১৭ জানুয়ারি ২০২৭).
+- Slip designer supports selecting all five data layers, moving them together, proportional group resize and horizontal-only stretch/shrink.
+- Increased shaped Bengali text artwork cache and release per-voter crop images immediately after PDF placement to reduce repeated rendering and peak memory.
+- Regression suite updated for Bengali long-date output.
