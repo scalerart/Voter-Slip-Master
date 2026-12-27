@@ -220,6 +220,17 @@ class EngineValidationTests(unittest.TestCase):
         self.assertEqual(layout["center"]["x"], 1.0)
         self.assertEqual(layout["center"]["w"], 1.0)
 
+    def test_new_candidate_layers_exist_and_stay_inside_template(self):
+        layout = _normalize_template_layout({})
+        for key in ("candidate_name", "candidate_photo", "symbol", "voter", "center", "area", "ward", "date"):
+            self.assertIn(key, layout)
+            box = layout[key]
+            self.assertGreaterEqual(box["x"], 0)
+            self.assertGreaterEqual(box["y"], 0)
+            self.assertLessEqual(box["x"] + box["w"], 100)
+            self.assertLessEqual(box["y"] + box["h"], 100)
+        self.assertEqual(layout["candidate_name"], {"x": 24.0, "y": 24.0, "w": 52.0, "h": 9.0})
+
     def test_variable_width_serials_are_detected_as_complete_text_blocks(self):
         with tempfile.TemporaryDirectory() as directory:
             pdf_path = os.path.join(directory, "variable-serials.pdf")
