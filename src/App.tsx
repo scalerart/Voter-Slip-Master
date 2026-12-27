@@ -764,7 +764,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-1.5">
                 <h1 className="font-bold text-lg">VoterSlip Pro</h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.9.5</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v5.9.6</span>
               </div>
               <p className="text-xs">Polling & Batch Suite</p>
             </div>
@@ -1100,7 +1100,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold text-white">{tr('আপলোড করা স্লিপ ডিজাইন', 'Uploaded slip design')}</div>
-                    <div className="text-xs text-slate-400 mt-1">{tr('আপনার স্লিপের ব্যাকগ্রাউন্ড PNG/JPG/WEBP হিসেবে দিন; ভোটারের তথ্য, কেন্দ্র, এলাকা ও ওয়ার্ড নির্দিষ্ট স্থানে বসান।', 'Upload your slip artwork as PNG/JPG/WEBP, then position voter details and location fields.')}</div>
+                    <div className="text-xs text-slate-400 mt-1">{tr('প্রতিটি Text Box মাউস দিয়ে নির্দিষ্ট স্থানে বসান। PDF-এ লেখা শুধু ওই বক্সের ভেতরেই থাকবে; বাইরে যাবে না। জায়গা কম হলে PDF তৈরি বন্ধ করে কোন বক্স বড় করতে হবে জানাবে।', 'Position each text box exactly where required. PDF text is clipped to its box; if content does not fit, export stops and identifies the box to adjust.')}</div>
                   </div>
                   <div className="flex gap-2">
                     <button onClick={async () => { const p = await window.api.pickImage(); if (p) setTemplatePath(p); }} className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-emerald-200">

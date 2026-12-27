@@ -1,7 +1,7 @@
 {
   "name": "voterslip-pro",
-  "version": "5.9.5",
-  "description": "VoterSlip Pro v5.9.5 — Bengali 12pt text-box auto-wrap and layout reflow fix",
+  "version": "5.9.6",
+  "description": "VoterSlip Pro v5.9.6 — fixed-position clipped text boxes",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",

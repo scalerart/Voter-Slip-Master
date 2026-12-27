@@ -231,28 +231,46 @@ class EngineValidationTests(unittest.TestCase):
         # grows vertically while retaining the requested physical 12pt size.
         self.assertGreater(reader.getSize()[1], 24)
 
-    def test_fixed_12pt_metadata_reflows_rows_without_overlap(self):
-        layout = _fit_metadata_layout(
-            DEFAULT_TEMPLATE_LAYOUT,
-            {"center": 28, "area": 28, "date": 16, "ward": 16},
-            260,
-        )
-        self.assertLessEqual(layout["center"]["y"] + layout["center"]["h"], layout["area"]["y"])
-        self.assertLessEqual(layout["area"]["y"] + layout["area"]["h"], layout["date"]["y"])
-        self.assertEqual(layout["date"]["y"], layout["ward"]["y"])
-        self.assertEqual(layout["date"]["h"], layout["ward"]["h"])
-        self.assertLessEqual(layout["date"]["y"] + layout["date"]["h"], layout["voter"]["y"])
+    def test_fixed_12pt_metadata_preserves_every_user_defined_box_exactly(self):
+        custom = {
+            "center": {"x": 4, "y": 42, "w": 92, "h": 12},
+            "area": {"x": 4, "y": 55, "w": 92, "h": 10},
+            "date": {"x": 4, "y": 66, "w": 68, "h": 10},
+            "ward": {"x": 74, "y": 66, "w": 22, "h": 10},
+            "voter": {"x": 4, "y": 78, "w": 92, "h": 20},
+        }
+        result = _fit_metadata_layout(custom, {"center": 12, "area": 10, "date": 9, "ward": 9}, 300)
+        self.assertEqual(result, custom)
 
-    def test_fixed_12pt_metadata_reports_when_template_has_no_remaining_space(self):
+    def test_fixed_12pt_metadata_fails_instead_of_moving_or_overflowing_box(self):
         cramped = {
-            "center": {"x": 1, "y": 60, "w": 98, "h": 9},
+            "center": {"x": 1, "y": 60, "w": 98, "h": 4},
             "area": {"x": 1, "y": 70, "w": 98, "h": 9},
             "date": {"x": 1, "y": 80, "w": 72, "h": 9},
             "ward": {"x": 74, "y": 80, "w": 25, "h": 9},
-            "voter": {"x": 1, "y": 90, "w": 98, "h": 10},
+            "voter": {"x": 1, "y": 90, "w": 98, "h": 8},
         }
-        with self.assertRaisesRegex(ValueError, "১২ pt বাংলা লেখা সম্পূর্ণ দেখাতে"):
-            _fit_metadata_layout(cramped, {"center": 35, "area": 35, "date": 20, "ward": 15}, 260)
+        with self.assertRaisesRegex(ValueError, "ভোট কেন্দ্র.*নির্ধারিত Text Box"):
+            _fit_metadata_layout(cramped, {"center": 35, "area": 15, "date": 15, "ward": 15}, 260)
+        self.assertEqual(cramped["center"]["y"], 60)
+        self.assertEqual(cramped["center"]["h"], 4)
+
+    def test_template_metadata_boxes_must_not_overlap(self):
+        overlapping = {
+            "center": {"x": 1, "y": 40, "w": 98, "h": 12},
+            "area": {"x": 1, "y": 48, "w": 98, "h": 12},
+            "date": {"x": 1, "y": 63, "w": 72, "h": 9},
+            "ward": {"x": 74, "y": 63, "w": 25, "h": 9},
+            "voter": {"x": 1, "y": 75, "w": 98, "h": 20},
+        }
+        with self.assertRaisesRegex(ValueError, "Text Box একে অপরের ওপর পড়েছে"):
+            _fit_metadata_layout(overlapping, {"center": 10, "area": 10, "date": 8, "ward": 8}, 300)
+
+    def test_template_box_outside_slip_is_rejected_not_repositioned(self):
+        outside = {key: dict(value) for key, value in DEFAULT_TEMPLATE_LAYOUT.items()}
+        outside["center"] = {"x": 90, "y": 40, "w": 20, "h": 10}
+        with self.assertRaisesRegex(ValueError, "সীমানার বাইরে"):
+            _fit_metadata_layout(outside, {"center": 8, "area": 8, "date": 8, "ward": 8}, 300)
 
     def test_template_layout_clamps_boxes_inside_slip(self):
         layout = _normalize_template_layout({
@@ -497,7 +515,7 @@ class EngineValidationTests(unittest.TestCase):
             with fitz.open(portrait_path) as document:
                 self.assertLess(document[0].rect.width, document[0].rect.height)
 
-    def test_template_generation_reflows_long_bengali_metadata_at_fixed_12pt(self):
+    def test_template_generation_rejects_text_that_would_escape_fixed_user_box(self):
         with tempfile.TemporaryDirectory() as directory:
             template_path = os.path.join(directory, "template.png")
             source_path = os.path.join(directory, "source.pdf")
@@ -541,23 +559,14 @@ class EngineValidationTests(unittest.TestCase):
             long_center = "চরবগা সরকারি প্রাথমিক বিদ্যালয় ও উচ্চ মাধ্যমিক পরীক্ষাকেন্দ্র"
             long_area = "পূর্ব চরবগা গ্রাম, পশ্চিম চরবগা বাজার, উত্তর পাড়া"
             with patch("voterslip_engine.generate.get_conn", return_value=conn):
-                result = generate_slips_pdf(
-                    1, 1, output_path, per_page=6, orientation="landscape",
-                    polling_center=long_center, voter_area_override=long_area,
-                    ward_override="০৭", quality_dpi=75,
-                )
+                with self.assertRaisesRegex(ValueError, "ভোট কেন্দ্র.*নির্ধারিত Text Box"):
+                    generate_slips_pdf(
+                        1, 1, output_path, per_page=6, orientation="landscape",
+                        polling_center=long_center, voter_area_override=long_area,
+                        ward_override="০৭", quality_dpi=75,
+                    )
             conn.close()
-            self.assertEqual(result["total_slips"], 1)
-            with fitz.open(output_path) as document:
-                extracted = document[0].get_text()
-                self.assertIn(f"ভোট কেন্দ্র: {long_center}", extracted)
-                self.assertIn("ভোটার এলাকা: পূর্ব চরবগা গ্রাম, পশ্চিম চরবগা বাজার, উত্তর পাড়া", extracted)
-                self.assertIn("ভোট গ্রহণের তারিখ: ১৭ জানুয়ারি ২০২৭", extracted)
-                self.assertIn("ওয়ার্ড নং: ০৭", extracted)
-                # Force a complete page rasterization as a final PDF render check.
-                pix = document[0].get_pixmap(matrix=fitz.Matrix(1, 1), alpha=False)
-                self.assertGreater(pix.width, 100)
-                self.assertGreater(pix.height, 100)
+            self.assertFalse(os.path.exists(output_path), "Overflow validation must stop PDF before writing a final file")
 
     def test_existing_database_migrates_template_and_center_columns(self):
         with tempfile.TemporaryDirectory() as directory:

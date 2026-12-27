@@ -107,46 +107,51 @@ def _normalize_template_layout(value):
 
 
 def _fit_metadata_layout(layout, required_heights_pt, cell_height_pt):
-    """Expand 12pt metadata rows and reflow them top-to-bottom without overlap."""
+    """Validate text fits the user's exact boxes; never move or resize saved boxes."""
     if cell_height_pt <= 0:
         raise ValueError("স্লিপের উচ্চতা সঠিক নয়")
     result = {key: dict(value) for key, value in layout.items()}
-    gap_pct = max(0.35, 2.0 / cell_height_pt * 100.0)
+    labels = {
+        "center": "ভোট কেন্দ্র",
+        "area": "ভোটার এলাকা",
+        "date": "ভোট গ্রহণের তারিখ",
+        "ward": "ওয়ার্ড নং",
+        "voter": "ভোটারের তথ্য",
+    }
+    tolerance = 0.01
+    for key, box in result.items():
+        x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
+        if x < -tolerance or y < -tolerance or w <= 0 or h <= 0 or x + w > 100 + tolerance or y + h > 100 + tolerance:
+            raise ValueError(f"{labels.get(key, key)}-এর নির্ধারিত বক্স স্লিপের সীমানার বাইরে। ডিজাইনে বক্সটি স্লিপের ভেতরে আনুন।")
 
-    def required_pct(key):
-        # Add a small safety allowance for font ascenders/descenders and raster rounding.
-        points = float(required_heights_pt.get(key, 0.0)) + 1.5
-        return points / cell_height_pt * 100.0
+    # Metadata artwork is rendered at its fixed 12pt size. If it does not fit,
+    # fail before creating the final PDF instead of shifting or shrinking it.
+    for key, required_height in required_heights_pt.items():
+        if key not in result:
+            continue
+        available_height = float(result[key]["h"]) * cell_height_pt / 100.0
+        needed_height = float(required_height) + 0.75  # raster/ascender safety margin
+        if needed_height > available_height + 0.01:
+            raise ValueError(
+                f"{labels.get(key, key)}-এর লেখা আপনার নির্ধারিত Text Box-এর মধ্যে ধরছে না। "
+                f"লেখা বাইরে যাবে না এবং ১২ pt ফন্ট ছোট করা হবে না। "
+                f"শুধু এই ফিল্ডের বক্সটি একটু বড়/চওড়া করুন অথবা লেখাটি সংক্ষিপ্ত করুন। "
+                f"প্রয়োজনীয় উচ্চতা প্রায় {needed_height:.1f} pt, নির্ধারিত উচ্চতা {available_height:.1f} pt।"
+            )
 
-    center = result["center"]
-    center["h"] = max(center["h"], required_pct("center"))
-
-    area = result["area"]
-    area["y"] = max(area["y"], center["y"] + center["h"] + gap_pct)
-    area["h"] = max(area["h"], required_pct("area"))
-
-    date = result["date"]
-    ward = result["ward"]
-    row_y = max(date["y"], ward["y"], area["y"] + area["h"] + gap_pct)
-    row_h = max(date["h"], ward["h"], required_pct("date"), required_pct("ward"))
-    date["y"] = ward["y"] = row_y
-    date["h"] = ward["h"] = row_h
-
-    voter = result["voter"]
-    voter["y"] = max(voter["y"], row_y + row_h + gap_pct)
-    voter["h"] = min(voter["h"], max(0.0, 100.0 - voter["y"]))
-
-    if voter["y"] >= 100.0 or voter["h"] < 5.0:
-        raise ValueError(
-            "১২ pt বাংলা লেখা সম্পূর্ণ দেখাতে টেমপ্লেটে পর্যাপ্ত জায়গা নেই। "
-            "ভোট কেন্দ্র/এলাকার Text Box চওড়া করুন অথবা ভোটারের তথ্যের বক্স কিছুটা নিচে সরিয়ে জায়গা তৈরি করুন।"
-        )
-    if center["y"] + center["h"] > area["y"] + 0.01:
-        raise ValueError("ভোট কেন্দ্র ও ভোটার এলাকার Text Box-এর মধ্যে জায়গা তৈরি করুন।")
-    if area["y"] + area["h"] > date["y"] + 0.01:
-        raise ValueError("ভোটার এলাকা ও তারিখের Text Box-এর মধ্যে জায়গা তৈরি করুন।")
-    if row_y + row_h > voter["y"] + 0.01:
-        raise ValueError("তারিখ/ওয়ার্ড এবং ভোটারের তথ্যের Text Box-এর মধ্যে জায়গা তৈরি করুন।")
+    # Prevent fields from painting over one another. Touching edges are allowed.
+    keys = list(result)
+    for index, first_key in enumerate(keys):
+        a = result[first_key]
+        for second_key in keys[index + 1:]:
+            b = result[second_key]
+            overlap_w = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+            overlap_h = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+            if overlap_w > tolerance and overlap_h > tolerance:
+                raise ValueError(
+                    f"{labels.get(first_key, first_key)} এবং {labels.get(second_key, second_key)} Text Box একে অপরের ওপর পড়েছে। "
+                    "ডিজাইনে বক্স দুটো আলাদা জায়গায় রাখুন।"
+                )
     return result
 
 
@@ -571,10 +576,17 @@ def generate_slips_pdf(
                     c.setFillColorRGB(0, 0, 0)
                     for key in ("center", "area", "date", "ward"):
                         text_x, text_y, text_w, text_h = boxes[key]
-                        natural_h = min(text_h, metadata_asset_heights[key])
+                        natural_h = metadata_asset_heights[key]
                         draw_y = text_y + (text_h - natural_h) / 2.0
-                        c.drawImage(metadata_asset_paths[key], text_x, draw_y,
-                                    width=text_w, height=natural_h, mask="auto")
+                        c.saveState()
+                        try:
+                            clip = c.beginPath()
+                            clip.rect(text_x, text_y, text_w, text_h)
+                            c.clipPath(clip, stroke=0, fill=0)
+                            c.drawImage(metadata_asset_paths[key], text_x, draw_y,
+                                        width=text_w, height=natural_h, mask="auto")
+                        finally:
+                            c.restoreState()
                     _draw_hidden_unicode_text(c, x + 2, y + 2, font_name, (
                         voter_serial, cand["name"], cand["position"], cand["symbol_name"],
                         f"ভোট কেন্দ্র: {center_text}",
