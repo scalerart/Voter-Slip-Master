@@ -2,5 +2,5 @@
 
 - Fixed-position metadata boxes; no automatic shifting or expanding during PDF export.
 - Clip every metadata image to its exact user-defined rectangle.
-- Keep 12pt font; reject overflow with field-specific instructions.
+- Keep user-defined text-box geometry fixed; auto-fit Bengali text up to 12pt inside each assigned box without spillover.
 - Validate out-of-page and overlapping boxes.

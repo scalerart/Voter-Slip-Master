@@ -25,7 +25,7 @@ from .layout import compute_cut_stack_print_indices
 PAGE_SIZES = {"A4": A4, "LEGAL": legal, "LETTER": letter}
 MAX_RENDER_PIXELS = 16_000_000
 # Top-to-bottom default order: centre, area, date+ward row, voter record.
-# Metadata boxes are sized to preserve an actual 12pt font even on dense 10-up pages.
+# Metadata boxes keep their saved geometry; text auto-fits inside them up to 12pt.
 DEFAULT_TEMPLATE_LAYOUT = {
     # The first ~42% is reserved for the candidate/header artwork in the supplied slip.
     "center": {"x": 1, "y": 43, "w": 98, "h": 9},
@@ -107,7 +107,7 @@ def _normalize_template_layout(value):
 
 
 def _fit_metadata_layout(layout, required_heights_pt, cell_height_pt):
-    """Validate text fits the user's exact boxes; never move or resize saved boxes."""
+    """Keep saved box geometry fixed; text is auto-fitted inside each box."""
     if cell_height_pt <= 0:
         raise ValueError("স্লিপের উচ্চতা সঠিক নয়")
     result = {key: dict(value) for key, value in layout.items()}
@@ -124,22 +124,10 @@ def _fit_metadata_layout(layout, required_heights_pt, cell_height_pt):
         if x < -tolerance or y < -tolerance or w <= 0 or h <= 0 or x + w > 100 + tolerance or y + h > 100 + tolerance:
             raise ValueError(f"{labels.get(key, key)}-এর নির্ধারিত বক্স স্লিপের সীমানার বাইরে। ডিজাইনে বক্সটি স্লিপের ভেতরে আনুন।")
 
-    # Metadata artwork is rendered at its fixed 12pt size. If it does not fit,
-    # fail before creating the final PDF instead of shifting or shrinking it.
-    for key, required_height in required_heights_pt.items():
-        if key not in result:
-            continue
-        available_height = float(result[key]["h"]) * cell_height_pt / 100.0
-        needed_height = float(required_height) + 0.75  # raster/ascender safety margin
-        if needed_height > available_height + 0.01:
-            raise ValueError(
-                f"{labels.get(key, key)}-এর লেখা আপনার নির্ধারিত Text Box-এর মধ্যে ধরছে না। "
-                f"লেখা বাইরে যাবে না এবং ১২ pt ফন্ট ছোট করা হবে না। "
-                f"শুধু এই ফিল্ডের বক্সটি একটু বড়/চওড়া করুন অথবা লেখাটি সংক্ষিপ্ত করুন। "
-                f"প্রয়োজনীয় উচ্চতা প্রায় {needed_height:.1f} pt, নির্ধারিত উচ্চতা {available_height:.1f} pt।"
-            )
-
-    # Prevent fields from painting over one another. Touching edges are allowed.
+    # Text is rendered to the exact pixel dimensions of its assigned box. The
+    # font may auto-fit down from 12pt only when needed; box x/y/w/h never move.
+    # This matches the editor preview: content fits the dashed region without
+    # expanding it, shifting neighbours, or painting outside the boundary.
     keys = list(result)
     for index, first_key in enumerate(keys):
         a = result[first_key]
@@ -192,78 +180,83 @@ def _page_render_matrix(page_rect, quality_dpi: int = 200):
 @lru_cache(maxsize=64)
 def _bengali_image_reader(text: str, font_size: float, px_width: int,
                          px_height: int, align: str, wrap: bool, font_path: str = ""):
-    """Shape Bengali with MuPDF/HarfBuzz and cache the transparent artwork."""
+    """Shape Bengali and auto-fit it into the exact assigned box dimensions.
+
+    The requested font size is treated as the maximum (normally 12pt). If the
+    text cannot fit, a bounded binary search finds the largest readable size
+    down to AUTO_FIT_MIN_FONT_PT. The returned image always has exactly the
+    requested box width/height, so the PDF renderer cannot overflow the box.
+    """
     text = _normalize_pdf_text(text)
     if not text:
         return None
     if not os.path.isfile(font_path):
         font_path = _load_bangla_font_path()
+
     scale = 4
     point_width = max(1.0, px_width / scale)
     point_height = max(1.0, px_height / scale)
-    start_size = float(font_size)
+    max_font_size = float(font_size)
+    min_font_size = min(max_font_size, 8.0)
     font_name = "NotoSansBengali"
     font_file = os.path.basename(font_path)
     white_space = "normal" if wrap else "nowrap"
-    css = (
-        f"@font-face {{ font-family: '{font_name}'; "
-        f"src: url('{font_file}'); }}"
-        f"body {{ font-family: '{font_name}'; font-size: {start_size:.3f}pt; "
-        f"line-height: 1.0; color: #000; margin: 0; padding: 0; "
-        f"text-align: {'left' if align == 'left' else 'center'}; "
-        f"white-space: {white_space}; }}"
-    )
+
+    def _css(size):
+        return (
+            f"@font-face {{ font-family: '{font_name}'; src: url('{font_file}'); }}"
+            f"body {{ font-family: '{font_name}'; font-size: {size:.3f}pt; "
+            f"line-height: 1.0; color: #000; margin: 0; padding: 0; "
+            f"text-align: {'left' if align == 'left' else 'center'}; "
+            f"white-space: {white_space}; }}"
+        )
+
+    def _measure(document, size):
+        measure_height = max(240.0, min(3600.0, len(text) * 8.0 + 120.0))
+        page = document.new_page(width=point_width, height=measure_height)
+        try:
+            spare_height, _scale = page.insert_htmlbox(
+                page.rect, f"<body>{html.escape(text)}</body>", css=_css(size),
+                archive=fitz.Archive(os.path.dirname(font_path)), scale_low=1.0,
+            )
+            if spare_height < 0:
+                return float("inf")
+            return max(0.0, measure_height - spare_height)
+        finally:
+            document.delete_page(-1)
+
     document = fitz.open()
     try:
-        fixed_12pt = abs(float(font_size) - METADATA_FONT_SIZE_PT) < 0.001
-        if fixed_12pt:
-            # Never reduce the required 12pt font to force it into a short box.
-            # Measure the wrapped text in a tall temporary page, then return only
-            # the pixels actually needed. The PDF layout pass expands/reflows rows.
-            if point_width < 20.0:
-                raise ValueError(
-                    "১২ pt বাংলা লেখা দেখানোর জন্য Text Box-এর প্রস্থ খুব কম। "
-                    "ডিজাইনে বক্সটি আড়াআড়ি বড় করুন।"
-                )
-            measure_height = max(160.0, min(2400.0, len(text) * 3.0))
-            page = document.new_page(width=point_width, height=measure_height)
-            spare_height, _scale = page.insert_htmlbox(
-                page.rect,
-                f"<body>{html.escape(text)}</body>",
-                css=css,
-                archive=fitz.Archive(os.path.dirname(font_path)),
-                scale_low=1.0,
-            )
-            if spare_height < 0:
-                raise ValueError(
-                    "১২ pt বাংলা লেখা Text Box-এর প্রস্থে সাজানো যাচ্ছে না। "
-                    "Text Box আড়াআড়ি বড় করুন বা লেখাটি সংক্ষিপ্ত করুন।"
-                )
-            used_height_pt = max(1.0, measure_height - spare_height + 1.5)
-            pix = page.get_pixmap(
-                matrix=fitz.Matrix(scale, scale),
-                alpha=True,
-                annots=False,
-                clip=fitz.Rect(0, 0, point_width, used_height_pt),
-            )
-            image = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
+        # Prefer the full 12pt size. If the assigned box is shorter/narrower,
+        # select the largest size that fits rather than failing or moving it.
+        needed_at_max = _measure(document, max_font_size)
+        if needed_at_max <= point_height:
+            fitted_size = max_font_size
         else:
-            page = document.new_page(width=point_width, height=point_height)
-            spare_height, _scale = page.insert_htmlbox(
-                page.rect,
-                f"<body>{html.escape(text)}</body>",
-                css=css,
-                archive=fitz.Archive(os.path.dirname(font_path)),
-                scale_low=0.0,
-            )
-            if spare_height < 0:
-                raise ValueError("টেমপ্লেটের Text Box-এ সম্পূর্ণ লেখা ধরানো যাচ্ছে না")
-            pix = page.get_pixmap(
-                matrix=fitz.Matrix(scale, scale),
-                alpha=True,
-                annots=False,
-            )
-            image = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
+            needed_at_min = _measure(document, min_font_size)
+            if needed_at_min > point_height:
+                raise ValueError(
+                    f"{text[:28]}… লেখা নির্ধারিত Text Box-এর মধ্যে {min_font_size:.0f} pt-এও ধরছে না। "
+                    "বক্সের অবস্থান অপরিবর্তিত রেখে প্রস্থ/উচ্চতা বাড়ান অথবা লেখাটি সংক্ষিপ্ত করুন।"
+                )
+            low, high = min_font_size, max_font_size
+            for _ in range(12):
+                middle = (low + high) / 2.0
+                if _measure(document, middle) <= point_height:
+                    low = middle
+                else:
+                    high = middle
+            fitted_size = low
+
+        page = document.new_page(width=point_width, height=point_height)
+        spare_height, _scale = page.insert_htmlbox(
+            page.rect, f"<body>{html.escape(text)}</body>", css=_css(fitted_size),
+            archive=fitz.Archive(os.path.dirname(font_path)), scale_low=1.0,
+        )
+        if spare_height < -0.01:
+            raise ValueError("বাংলা লেখা নির্ধারিত Text Box-এর মধ্যে সাজানো যায়নি। বক্সটি বড় করুন বা লেখাটি সংক্ষিপ্ত করুন।")
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=True, annots=False)
+        image = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
     finally:
         document.close()
     return ImageReader(image)
@@ -305,7 +298,7 @@ def _draw_fitted_text(c, x: float, y: float, width: float, height: float,
 def _draw_fixed_metadata_text(c, x: float, y: float, width: float, height: float,
                               text: str, align: str = "left",
                               font_path: str | None = None):
-    """Uploaded-template metadata is always 12pt; never shrink to fit."""
+    """Draw uploaded-template metadata within a fixed box, up to 12pt."""
     if width <= 0 or height <= 0:
         return
     _draw_bengali_image(c, x, y, width, height, text, METADATA_FONT_SIZE_PT,
@@ -487,10 +480,12 @@ def generate_slips_pdf(
                 for key, value in metadata_values:
                     pct = template_layout[key]
                     box_width = grid.cell_w * pct["w"] / 100
+                    box_height = grid.cell_h * pct["h"] / 100
                     px_width = max(1, int(round(box_width * 4)))
+                    px_height = max(1, int(round(box_height * 4)))
                     reader = _bengali_image_reader(
-                        value, METADATA_FONT_SIZE_PT, px_width, 1,
-                        "left", True, selected_font_path
+                        value, METADATA_FONT_SIZE_PT, px_width, px_height,
+                        "center", True, selected_font_path
                     )
                     asset_path = os.path.join(asset_temp_dir.name, f"metadata-{key}.png")
                     reader._image.save(asset_path, format="PNG", optimize=False)

@@ -141,9 +141,9 @@ class EngineValidationTests(unittest.TestCase):
             "ওয়ার্ড নং: ৭",
             "ভোট গ্রহণের তারিখ: ২২ ডিসেম্বর ২০২৬",
         ):
-            reader = _bengali_image_reader(value, 18, 320, 48, "left", False)
+            reader = _bengali_image_reader(value, 12, 1200, 80, "left", True)
             self.assertIsNotNone(reader)
-            self.assertEqual(reader.getSize(), (320, 48))
+            self.assertEqual(reader.getSize(), (1200, 80))
 
     def test_bengali_artwork_uses_harfbuzz_html_shaping_not_plain_textbox(self):
         phrase = "ভোট কেন্দ্র: চরবগা সরকারি প্রাথমিক বিদ্যালয়"
@@ -224,12 +224,14 @@ class EngineValidationTests(unittest.TestCase):
         reader = _bengali_image_reader("ভোট কেন্দ্র: পরীক্ষামূলক বিদ্যালয়", 12, 1200, 100, "left", True)
         self.assertIsNotNone(reader)
 
-    def test_fixed_12pt_metadata_expands_height_instead_of_shrinking_or_failing(self):
-        reader = _bengali_image_reader("ভোট কেন্দ্র", 12, 200, 24, "left", True)
+    def test_metadata_auto_fit_keeps_exact_box_and_never_overflows(self):
+        reader = _bengali_image_reader("ভোট কেন্দ্র", 12, 200, 40, "left", True)
         self.assertIsNotNone(reader)
-        # A 24px requested box is too short for 12pt Bengali; returned artwork
-        # grows vertically while retaining the requested physical 12pt size.
-        self.assertGreater(reader.getSize()[1], 24)
+        self.assertEqual(reader.getSize(), (200, 40))
+
+    def test_metadata_auto_fit_rejects_content_that_cannot_fit_at_minimum_size(self):
+        with self.assertRaisesRegex(ValueError, "নির্ধারিত Text Box"):
+            _bengali_image_reader("অত্যন্ত দীর্ঘ ভোট কেন্দ্রের নাম " * 20, 12, 80, 20, "left", True)
 
     def test_fixed_12pt_metadata_preserves_every_user_defined_box_exactly(self):
         custom = {
@@ -242,7 +244,7 @@ class EngineValidationTests(unittest.TestCase):
         result = _fit_metadata_layout(custom, {"center": 12, "area": 10, "date": 9, "ward": 9}, 300)
         self.assertEqual(result, custom)
 
-    def test_fixed_12pt_metadata_fails_instead_of_moving_or_overflowing_box(self):
+    def test_metadata_auto_fit_preserves_saved_box_geometry_even_when_text_height_is_small(self):
         cramped = {
             "center": {"x": 1, "y": 60, "w": 98, "h": 4},
             "area": {"x": 1, "y": 70, "w": 98, "h": 9},
@@ -250,10 +252,10 @@ class EngineValidationTests(unittest.TestCase):
             "ward": {"x": 74, "y": 80, "w": 25, "h": 9},
             "voter": {"x": 1, "y": 90, "w": 98, "h": 8},
         }
-        with self.assertRaisesRegex(ValueError, "ভোট কেন্দ্র.*নির্ধারিত Text Box"):
-            _fit_metadata_layout(cramped, {"center": 35, "area": 15, "date": 15, "ward": 15}, 260)
-        self.assertEqual(cramped["center"]["y"], 60)
-        self.assertEqual(cramped["center"]["h"], 4)
+        result = _fit_metadata_layout(cramped, {"center": 35, "area": 15, "date": 15, "ward": 15}, 260)
+        self.assertEqual(result, cramped)
+        self.assertEqual(result["center"]["y"], 60)
+        self.assertEqual(result["center"]["h"], 4)
 
     def test_template_metadata_boxes_must_not_overlap(self):
         overlapping = {
@@ -515,7 +517,7 @@ class EngineValidationTests(unittest.TestCase):
             with fitz.open(portrait_path) as document:
                 self.assertLess(document[0].rect.width, document[0].rect.height)
 
-    def test_template_generation_rejects_text_that_would_escape_fixed_user_box(self):
+    def test_template_generation_auto_fits_long_text_inside_fixed_user_box(self):
         with tempfile.TemporaryDirectory() as directory:
             template_path = os.path.join(directory, "template.png")
             source_path = os.path.join(directory, "source.pdf")
@@ -559,14 +561,16 @@ class EngineValidationTests(unittest.TestCase):
             long_center = "চরবগা সরকারি প্রাথমিক বিদ্যালয় ও উচ্চ মাধ্যমিক পরীক্ষাকেন্দ্র"
             long_area = "পূর্ব চরবগা গ্রাম, পশ্চিম চরবগা বাজার, উত্তর পাড়া"
             with patch("voterslip_engine.generate.get_conn", return_value=conn):
-                with self.assertRaisesRegex(ValueError, "ভোট কেন্দ্র.*নির্ধারিত Text Box"):
-                    generate_slips_pdf(
-                        1, 1, output_path, per_page=6, orientation="landscape",
-                        polling_center=long_center, voter_area_override=long_area,
-                        ward_override="০৭", quality_dpi=75,
-                    )
+                result = generate_slips_pdf(
+                    1, 1, output_path, per_page=6, orientation="landscape",
+                    polling_center=long_center, voter_area_override=long_area,
+                    ward_override="০৭", quality_dpi=75,
+                )
             conn.close()
-            self.assertFalse(os.path.exists(output_path), "Overflow validation must stop PDF before writing a final file")
+            self.assertTrue(os.path.exists(output_path), "Auto-fit should render the metadata inside the assigned boxes")
+            self.assertEqual(result["total_slips"], 1)
+            with fitz.open(output_path) as rendered:
+                self.assertEqual(len(rendered), 1)
 
     def test_existing_database_migrates_template_and_center_columns(self):
         with tempfile.TemporaryDirectory() as directory:

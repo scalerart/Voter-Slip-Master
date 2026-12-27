@@ -1100,7 +1100,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold text-white">{tr('আপলোড করা স্লিপ ডিজাইন', 'Uploaded slip design')}</div>
-                    <div className="text-xs text-slate-400 mt-1">{tr('প্রতিটি Text Box মাউস দিয়ে নির্দিষ্ট স্থানে বসান। PDF-এ লেখা শুধু ওই বক্সের ভেতরেই থাকবে; বাইরে যাবে না। জায়গা কম হলে PDF তৈরি বন্ধ করে কোন বক্স বড় করতে হবে জানাবে।', 'Position each text box exactly where required. PDF text is clipped to its box; if content does not fit, export stops and identifies the box to adjust.')}</div>
+                    <div className="text-xs text-slate-400 mt-1">{tr('প্রতিটি Text Box মাউস দিয়ে নির্দিষ্ট স্থানে বসান। লেখা ওই বক্সের ভেতরে ১২ pt পর্যন্ত অটো-ফিট হবে; বক্স সরবে বা বড় হবে না এবং লেখা বাইরে যাবে না।', 'Position each text box exactly where required. Text auto-fits inside its fixed box; the box never moves or expands, and text never spills outside.')}</div>
                   </div>
                   <div className="flex gap-2">
                     <button onClick={async () => { const p = await window.api.pickImage(); if (p) setTemplatePath(p); }} className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-emerald-200">
@@ -1144,7 +1144,7 @@ export default function App() {
                           className={`absolute flex items-center justify-center overflow-hidden border-2 border-dashed text-center text-[clamp(7px,1.3vw,13px)] leading-tight cursor-move ${
                             selectedLayers.includes(layer) ? 'border-amber-500 bg-amber-100/90 text-slate-950 ring-2 ring-amber-400' : (layer === 'voter' ? 'border-sky-500 bg-white/80 text-slate-900' : 'border-emerald-600 bg-white/85 text-emerald-950')
                           }`}
-                          style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: '12pt' }}
+                          style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: 'min(12pt, 1.5vw)' }}
                         >
                           {layer === 'voter' ? <span className="whitespace-pre-line">{"০০০১  নাম: ভোটারের নাম\nপিতা: ...  ঠিকানা: ..."}</span> : label}
                         </div>
@@ -1331,7 +1331,7 @@ export default function App() {
                       ] as [TemplateLayer, string][]).map(([layer, text]) => {
                         const box = selectedTemplateLayout[layer];
                         return (
-                          <div key={layer} className={`absolute overflow-hidden border border-dashed border-emerald-600 bg-white/80 leading-tight text-slate-900 ${layer === 'voter' ? 'whitespace-pre-line' : ''}`} style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: '12pt' }}>
+                          <div key={layer} className={`absolute overflow-hidden border border-dashed border-emerald-600 bg-white/80 leading-tight text-slate-900 ${layer === 'voter' ? 'whitespace-pre-line' : ''}`} style={{ left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%`, fontSize: 'min(12pt, 1.5vw)' }}>
                             {text}
                           </div>
                         );
